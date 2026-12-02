@@ -1,9 +1,11 @@
-"""Shared base entities for the EdgeFetch integration."""
+"""Shared base entities and DeviceInfo builders for the EdgeFetch integration."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.config_entries import ConfigSubentry
+from homeassistant.const import CONF_URL
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -25,6 +27,22 @@ def build_hub_device_info(entry: EdgeFetchConfigEntry) -> DeviceInfo:
         sw_version=runtime.hub_version,
         configuration_url=runtime.client.hub_url,
         entry_type=DeviceEntryType.SERVICE,
+    )
+
+
+def build_watched_page_device_info(
+    entry: EdgeFetchConfigEntry,
+    subentry: ConfigSubentry,
+) -> DeviceInfo:
+    """Return DeviceInfo for an individual watched-page subentry."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{entry.entry_id}_{subentry.subentry_id}")},
+        name=subentry.title,
+        manufacturer="EdgeFetch",
+        model="Watched Page",
+        configuration_url=str(subentry.data[CONF_URL]),
+        entry_type=DeviceEntryType.SERVICE,
+        via_device=(DOMAIN, entry.entry_id),
     )
 
 

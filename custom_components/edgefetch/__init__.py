@@ -9,8 +9,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import config_validation as cv, llm as ha_llm
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    issue_registry as ir,
+    llm as ha_llm,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.typing import ConfigType
 
 from edgefetch import (
@@ -26,7 +32,12 @@ from .const import (
     PLATFORMS,
     SUBENTRY_TYPE_WATCHED_PAGE,
 )
-from .coordinator import EdgeFetchHubCoordinator, EdgeFetchWatchedPageCoordinator
+from .coordinator import (
+    DailyCallBudgetTracker,
+    EdgeFetchHubCoordinator,
+    EdgeFetchWatchedPageCoordinator,
+    daily_cap_issue_id,
+)
 from .llm import EdgeFetchLLMAPI
 from .services import async_setup_services
 
@@ -41,6 +52,7 @@ class EdgeFetchRuntimeData:
 
     client: EdgeFetchClient
     hub_coordinator: EdgeFetchHubCoordinator
+    call_tracker: DailyCallBudgetTracker
     watched_coordinators: dict[str, EdgeFetchWatchedPageCoordinator] = field(default_factory=dict)
     has_admin_read: bool = False
     hub_version: str | None = None
@@ -96,6 +108,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) ->
     except (EdgeFetchConnectionError, EdgeFetchError) as err:
         _LOGGER.debug("Skipping admin-read node sensor probe due to error: %s", err)
 
+    call_tracker = DailyCallBudgetTracker(hass, entry)
+    call_tracker.clear_issue_if_under_cap()
+
     hub_coordinator = EdgeFetchHubCoordinator(
         hass,
         entry,
@@ -106,17 +121,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) ->
 
     watched_coordinators: dict[str, EdgeFetchWatchedPageCoordinator] = {}
     for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_WATCHED_PAGE):
-        watched_coord = EdgeFetchWatchedPageCoordinator(hass, entry, subentry, client)
+        watched_coord = EdgeFetchWatchedPageCoordinator(
+            hass,
+            entry,
+            subentry,
+            client,
+            call_tracker,
+        )
         await watched_coord.async_refresh()
         watched_coordinators[subentry.subentry_id] = watched_coord
 
     entry.runtime_data = EdgeFetchRuntimeData(
         client=client,
         hub_coordinator=hub_coordinator,
+        call_tracker=call_tracker,
         watched_coordinators=watched_coordinators,
         has_admin_read=has_admin_read,
         hub_version=caps.version or health.version,
         adapter_count=caps.adapter_count,
+    )
+
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=entry.title,
+        manufacturer="EdgeFetch",
+        model="EdgeFetch Hub",
+        sw_version=entry.runtime_data.hub_version,
+        configuration_url=client.hub_url,
+        entry_type=DeviceEntryType.SERVICE,
     )
 
     entry.async_on_unload(
@@ -138,3 +171,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) ->
 async def async_unload_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) -> bool:
     """Unload an EdgeFetch config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up daily call tracking state and any Repairs issue on entry removal."""
+    ir.async_delete_issue(hass, DOMAIN, daily_cap_issue_id(entry.entry_id))
+    usage_store = hass.data.get(f"{DOMAIN}_daily_usage")
+    if isinstance(usage_store, dict):
+        usage_store.pop(entry.entry_id, None)

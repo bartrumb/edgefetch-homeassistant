@@ -1,4 +1,4 @@
-"""Sensors for EdgeFetch worker fleet count and watched pages."""
+"""Sensor platform for EdgeFetch connected nodes and watched pages."""
 
 from __future__ import annotations
 
@@ -10,16 +10,21 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import CONF_URL, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import EdgeFetchConfigEntry
-from .const import DOMAIN, SUBENTRY_TYPE_WATCHED_PAGE
-from .coordinator import EdgeFetchHubCoordinator, EdgeFetchWatchedPageCoordinator
-from .entity import EdgeFetchHubEntity
+from .const import SUBENTRY_TYPE_WATCHED_PAGE
+from .coordinator import (
+    EdgeFetchHubCoordinator,
+    EdgeFetchWatchedPageCoordinator,
+    WatchedPageSnapshot,
+)
+from .entity import EdgeFetchHubEntity, build_watched_page_device_info
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -33,17 +38,17 @@ async def async_setup_entry(
         async_add_entities([EdgeFetchConnectedNodesSensor(entry, runtime.hub_coordinator)])
 
     for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_WATCHED_PAGE):
-        watched_coord = runtime.watched_coordinators.get(subentry.subentry_id)
-        if watched_coord is None:
+        coordinator = runtime.watched_coordinators.get(subentry.subentry_id)
+        if coordinator is None:
             continue
         async_add_entities(
-            [EdgeFetchWatchedPageSensor(entry, subentry, watched_coord)],
+            [EdgeFetchWatchedPageSensor(entry, subentry, coordinator)],
             config_subentry_id=subentry.subentry_id,
         )
 
 
 class EdgeFetchConnectedNodesSensor(EdgeFetchHubEntity, SensorEntity):
-    """Sensor reporting connected EdgeFetch worker nodes (admin-read keys only)."""
+    """Diagnostic sensor reporting connected EdgeFetch worker nodes."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -58,25 +63,40 @@ class EdgeFetchConnectedNodesSensor(EdgeFetchHubEntity, SensorEntity):
         super().__init__(entry, coordinator, "connected_nodes")
 
     @property
+    def available(self) -> bool:
+        """Mark unavailable when the Hub itself is unreachable."""
+        return bool(
+            super().available
+            and self.coordinator.data is not None
+            and self.coordinator.data.connected
+        )
+
+    @property
     def native_value(self) -> int | None:
-        """Return the number of connected worker nodes."""
+        """Return the count of connected worker nodes."""
+        if self.coordinator.data is None:
+            return None
         return self.coordinator.data.connected_nodes
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return fleet public-IP diversity and site IDs."""
+        """Expose fleet IP diversity and connected site IDs."""
+        if self.coordinator.data is None:
+            return {}
         return {
             "distinct_public_ips": self.coordinator.data.distinct_public_ips,
-            "node_ids": self.coordinator.data.node_ids,
+            "node_ids": list(self.coordinator.data.node_ids),
         }
 
 
-class EdgeFetchWatchedPageSensor(CoordinatorEntity[EdgeFetchWatchedPageCoordinator], SensorEntity):
-    """Sensor tracking one structured field from a watched URL via EdgeFetch."""
+class EdgeFetchWatchedPageSensor(
+    CoordinatorEntity[EdgeFetchWatchedPageCoordinator],
+    SensorEntity,
+):
+    """Sensor tracking a structured field from an EdgeFetch watched page."""
 
     _attr_has_entity_name = True
     _attr_name = None
-    _attr_translation_key = "watched_page"
 
     def __init__(
         self,
@@ -87,64 +107,57 @@ class EdgeFetchWatchedPageSensor(CoordinatorEntity[EdgeFetchWatchedPageCoordinat
         """Initialize the watched-page sensor."""
         super().__init__(coordinator)
         self._subentry = subentry
-        self._attr_unique_id = f"{entry.entry_id}_{subentry.subentry_id}_value"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, subentry.subentry_id)},
-            name=subentry.title,
-            manufacturer="EdgeFetch",
-            model="Watched Web Page",
-            configuration_url=str(subentry.data[CONF_URL]),
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_unique_id = f"{entry.entry_id}_{subentry.subentry_id}"
+        self._attr_device_info = build_watched_page_device_info(entry, subentry)
+
+    @property
+    def _snapshot(self) -> WatchedPageSnapshot | None:
+        return self.coordinator.data
 
     @property
     def native_value(self) -> float | int | str | None:
-        """Return the parsed numeric or string value."""
-        if self.coordinator.data is None:
+        """Return the latest extracted scalar value."""
+        if self._snapshot is None:
             return None
-        return self.coordinator.data.value
+        return self._snapshot.value
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        """Return the parsed unit or ISO currency code."""
-        if self.coordinator.data is None or not self.coordinator.data.is_numeric:
+        """Return the unit or ISO currency code for numeric values."""
+        snap = self._snapshot
+        if snap is None or not snap.is_numeric:
             return None
-        return self.coordinator.data.unit
+        return snap.currency or snap.unit
 
     @property
     def device_class(self) -> SensorDeviceClass | None:
-        """Return MONETARY when a currency code was detected."""
-        if (
-            self.coordinator.data is not None
-            and self.coordinator.data.is_numeric
-            and self.coordinator.data.currency is not None
-        ):
+        """Use MONETARY device class when an ISO currency is detected."""
+        snap = self._snapshot
+        if snap is not None and snap.is_numeric and snap.currency:
             return SensorDeviceClass.MONETARY
         return None
 
     @property
     def state_class(self) -> SensorStateClass | None:
-        """Return MEASUREMENT for non-monetary numeric values."""
-        if (
-            self.coordinator.data is not None
-            and self.coordinator.data.is_numeric
-            and self.coordinator.data.currency is None
-        ):
-            return SensorStateClass.MEASUREMENT
-        return None
+        """Expose MEASUREMENT state class for non-monetary numeric values."""
+        snap = self._snapshot
+        if snap is None or not snap.is_numeric:
+            return None
+        if snap.currency:
+            return None
+        return SensorStateClass.MEASUREMENT
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Return `url`, `fetched_at`, and `via` (plus `extractor_id` when matched)."""
-        if self.coordinator.data is None:
-            return {"url": str(self._subentry.data[CONF_URL])}
+        """Return provenance metadata (`url`, `fetched_at`, `via`, `extractor_id`)."""
+        snap = self._snapshot
+        if snap is None:
+            return {"url": self.coordinator.target_url}
         attrs: dict[str, Any] = {
-            "url": self.coordinator.data.url,
-            "fetched_at": self.coordinator.data.fetched_at.isoformat(),
-            "via": self.coordinator.data.via,
+            "url": snap.url,
+            "fetched_at": snap.fetched_at.isoformat(),
+            "via": snap.via,
         }
-        if self.coordinator.data.extractor_id:
-            attrs["extractor_id"] = self.coordinator.data.extractor_id
-        if self.coordinator.data.currency:
-            attrs["currency"] = self.coordinator.data.currency
+        if snap.extractor_id is not None:
+            attrs["extractor_id"] = snap.extractor_id
         return attrs

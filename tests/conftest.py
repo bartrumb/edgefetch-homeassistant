@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for EdgeFetch Home Assistant integration tests."""
+"""Shared pytest fixtures for EdgeFetch Home Assistant tests."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from edgefetch import (
     AgentsStatus,
     CapabilitiesStatus,
     CatalogResult,
+    EdgeFetchError,
     ExtractChunk,
     ExtractItem,
     ExtractResult,
@@ -20,63 +21,64 @@ from edgefetch import (
     SearchResult,
 )
 
-HUB_URL = "https://hub.example.com"
-API_KEY = "ef_home_secret_123456"
+TEST_HUB_URL = "https://hub.example.com"
+TEST_API_KEY = "ef_test_secret_key_0123456789"
+TEST_HUB_ID = "hub-example-001"
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Enable loading custom_components/edgefetch in all tests."""
+def auto_enable_custom_integrations(
+    enable_custom_integrations: None,
+) -> None:
+    """Enable loading custom_components in Home Assistant tests."""
 
 
-def build_mock_edgefetch_client(hub_url: str = HUB_URL) -> MagicMock:
+def build_mock_client(hub_url: str = TEST_HUB_URL) -> MagicMock:
     """Construct a MagicMock EdgeFetchClient with realistic async methods."""
     client = MagicMock()
     client.hub_url = hub_url.rstrip("/")
-
     client.health = AsyncMock(
         return_value=HealthStatus(
             ok=True,
-            version="v2.8.43",
-            hub_id=None,
+            version="2.9.0",
+            hub_id=TEST_HUB_ID,
             connected_agents=2,
-            raw={"ok": True, "version": "v2.8.43", "connectedAgents": 2},
         )
     )
+    client.openapi_origin = AsyncMock(return_value=TEST_HUB_URL)
     client.capabilities = AsyncMock(
         return_value=CapabilitiesStatus(
             ok=True,
-            version="v2.8.43",
-            public_origin=hub_url.rstrip("/"),
+            version="2.9.0",
+            public_origin=TEST_HUB_URL,
             adapter_count=491,
-            raw={"ok": True, "version": "v2.8.43", "adapterCount": 491},
         )
     )
-    client.openapi_origin = AsyncMock(return_value=hub_url.rstrip("/"))
     client.agents = AsyncMock(
         return_value=AgentsStatus(
             connected=2,
             distinct_public_ips=2,
-            tracker_list_version="2026.12",
             agents=[
-                AgentNodeInfo(site_id="site-arm64", arch="arm64", version="v2.8.43"),
-                AgentNodeInfo(site_id="site-x86", arch="amd64", version="v2.8.43"),
+                AgentNodeInfo(site_id="node-alpha", arch="amd64", version="2.9.0"),
+                AgentNodeInfo(site_id="node-beta", arch="arm64", version="2.9.0"),
             ],
         )
     )
     client.search = AsyncMock(
         return_value=SearchResult(
             ok=True,
-            query="matter bridge",
-            provider="searxng",
+            query="home assistant matter",
+            provider="waterfall",
             cached=False,
             results=[
                 SearchHit(
-                    title="Matter Bridge Guide",
+                    title="Matter Integration Guide",
                     url="https://docs.example.com/matter",
-                    snippet="How to pair a Matter bridge.",
-                    published_date="2026-11-30",
-                    score=0.95,
+                    snippet="Matter local control overview.",
+                    description="Matter documentation",
+                    score=0.94,
+                    published_date="2026-11-15",
+                    markdown="# Matter Guide",
                 )
             ],
         )
@@ -84,46 +86,45 @@ def build_mock_edgefetch_client(hub_url: str = HUB_URL) -> MagicMock:
     client.scrape = AsyncMock(
         return_value=ScrapeResult(
             ok=True,
-            url="https://shop.example.com/products/sensor",
-            final_url="https://shop.example.com/products/sensor",
+            url="https://rubygems.org/gems/rails",
+            final_url="https://rubygems.org/gems/rails",
             status=200,
-            via="agent:site-arm64",
+            via="hub-direct",
             cached=False,
             rendered=False,
-            extractor_id="shopify-product",
-            title="Smart Temp Sensor",
-            description="Zigbee temperature sensor",
-            markdown="# Smart Temp Sensor\n\nPrice: $29.99",
-            records=[
-                {
-                    "title": "Smart Temp Sensor",
-                    "price": "$29.99",
-                    "currency": "USD",
-                    "fields": {"color": "White"},
-                }
-            ],
-            links=["https://shop.example.com/collections/all"],
-            metadata={"price": "$29.99", "currency": "USD"},
+            extractor_id="rubygems",
+            title="rails | RubyGems.org",
+            description="Full-stack web application framework.",
+            markdown="# rails 8.1.0\nFull-stack framework.",
+            records=[{"name": "rails", "version": "8.1.0", "price": "$19.99"}],
+            links=["https://rubyonrails.org"],
+            json_data={"downloads": 550000000},
+            metadata={"downloads": 550000000, "version": "8.1.0"},
+            truncated=False,
+            next_offset=None,
         )
     )
     client.extract = AsyncMock(
         return_value=ExtractResult(
             ok=True,
-            query="battery life",
-            via="agent:site-x86",
+            query="framework license",
+            via="hub-direct",
             results=[
                 ExtractItem(
-                    url="https://docs.example.com/sensor",
+                    url="https://rubygems.org/gems/rails",
+                    final_url="https://rubygems.org/gems/rails",
                     status=200,
-                    title="Sensor Manual",
-                    extractor_id="docs-article",
-                    score=4.5,
+                    title="rails | RubyGems.org",
+                    extractor_id="rubygems",
+                    cached=True,
+                    no_relevant_match=False,
+                    score=4.25,
                     chunks=[
                         ExtractChunk(
                             ordinal=0,
-                            heading="Battery",
-                            text="CR2450 cell lasts up to 24 months.",
-                            score=4.5,
+                            heading="License",
+                            score=4.25,
+                            text="Released under the MIT License.",
                         )
                     ],
                 )
@@ -134,14 +135,17 @@ def build_mock_edgefetch_client(hub_url: str = HUB_URL) -> MagicMock:
     client.catalog = AsyncMock(
         return_value=CatalogResult(
             ok=True,
-            catalog_id="cat_example_01",
-            status="completed",
+            catalog_id="cat_example_1",
+            status="ready",
             platform="shopify",
-            origin="https://shop.example.com",
-            products=12,
-            variants=24,
-            records=[{"title": "Smart Temp Sensor", "priceMin": 29.99}],
-            diff={"added": 1, "changed": 0, "removed": 0},
+            origin="https://store.example.com",
+            products=2,
+            variants=3,
+            records=[
+                {"id": "prod_1", "title": "Zigbee Coordinator", "price": 39.0},
+                {"id": "prod_2", "title": "Thread Border Router", "price": 49.0},
+            ],
+            diff={"added": 1, "removed": 0},
             has_more=False,
         )
     )
@@ -150,11 +154,16 @@ def build_mock_edgefetch_client(hub_url: str = HUB_URL) -> MagicMock:
 
 @pytest.fixture
 def mock_client() -> Generator[MagicMock]:
-    """Patch EdgeFetchClient in both __init__ and config_flow."""
-    client = build_mock_edgefetch_client()
+    """Patch EdgeFetchClient across `__init__` and `config_flow`."""
+    client = build_mock_client()
 
-    def _factory(hub_url: str, api_key: str, session: object, **_: object) -> MagicMock:
-        client.hub_url = hub_url.strip().rstrip("/")
+    def _factory(hub_url: str, api_key: str, session: object, **kwargs: object) -> MagicMock:
+        cleaned = hub_url.strip().rstrip("/")
+        if not cleaned.startswith(("http://", "https://")) or "://" not in cleaned:
+            raise EdgeFetchError("Invalid hub_url", code="invalid_hub_url")
+        if "@" in cleaned.split("://", 1)[1].split("/", 1)[0]:
+            raise EdgeFetchError("Embedded credentials", code="invalid_hub_url")
+        client.hub_url = cleaned
         return client
 
     with (

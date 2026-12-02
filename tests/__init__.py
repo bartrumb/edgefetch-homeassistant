@@ -1,1 +1,1 @@
-"""Tests for the EdgeFetch Home Assistant custom integration."""
+"""Tests for the EdgeFetch custom integration."""

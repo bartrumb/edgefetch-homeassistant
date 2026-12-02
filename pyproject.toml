@@ -1,23 +1,19 @@
 [project]
 name = "edgefetch-homeassistant"
 version = "0.1.0"
-description = "EdgeFetch custom integration for the Home Assistant Marketplace"
+description = "EdgeFetch custom integration for Home Assistant"
 readme = "README.md"
-license = { text = "MIT" }
-requires-python = ">=3.14"
+license = { file = "LICENSE" }
+requires-python = ">=3.13"
 dependencies = [
     "edgefetch==0.1.0",
 ]
 
 [dependency-groups]
 dev = [
-    "gazetteer-matcher>=1.0.0",
-    "hassil>=2.0.0",
-    "home-assistant-intents>=2026.1.0",
-    "pytest>=8.3.0",
-    "pytest-asyncio>=0.24.0",
-    "pytest-cov>=6.0.0",
-    "pytest-homeassistant-custom-component>=0.13.375",
+    "pytest>=9.0.0",
+    "pytest-cov>=7.0.0",
+    "pytest-homeassistant-custom-component>=0.13.300",
     "ruff>=0.9.0",
 ]
 
@@ -27,11 +23,19 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "ASYNC",
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.edgefetch"]
@@ -39,3 +43,7 @@ combine-as-imports = true
 
 [tool.coverage.run]
 source = ["custom_components.edgefetch"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95

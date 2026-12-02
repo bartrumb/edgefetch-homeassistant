@@ -18,10 +18,20 @@ CONF_IS_ADDON = "is_addon"
 
 CONF_MAX_RESULTS = "max_results"
 CONF_DEFAULT_FORMATS = "default_formats"
+CONF_DAILY_CALL_CAP = "daily_call_cap"
+CONF_SEARCH_BUDGET_USD = "search_budget_usd"
 
 DEFAULT_MAX_RESULTS = 5
 DEFAULT_FORMATS: list[str] = ["markdown"]
 SUPPORTED_SCRAPE_FORMATS: tuple[str, ...] = ("markdown", "records", "links", "json")
+
+DEFAULT_DAILY_CALL_CAP = 500
+MIN_DAILY_CALL_CAP = 1
+MAX_DAILY_CALL_CAP = 100_000
+
+DEFAULT_SEARCH_BUDGET_USD = 0.01
+MIN_SEARCH_BUDGET_USD = 0.0
+MAX_SEARCH_BUDGET_USD = 5.0
 
 SUBENTRY_TYPE_WATCHED_PAGE = "watched_page"
 CONF_SOURCE_TYPE = "source_type"

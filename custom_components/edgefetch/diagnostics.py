@@ -1,81 +1,64 @@
-"""Diagnostics support for the EdgeFetch integration."""
+"""Diagnostics support for EdgeFetch with secret and URL credential redaction."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
-from homeassistant.components.diagnostics import REDACTED, async_redact_data
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.const import CONF_API_KEY, CONF_PASSWORD, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 
 from . import EdgeFetchConfigEntry
-from .const import CONF_HUB_URL
+from .const import SUBENTRY_TYPE_WATCHED_PAGE
 
-TO_REDACT: set[str] = {
-    CONF_API_KEY,
-    "api_key",
-    "token",
-    "caller_token",
-    "authorization",
-    "password",
-    "secret",
-}
+REDACTED = "**REDACTED**"
 
-_SENSITIVE_QUERY_KEYS: frozenset[str] = frozenset(
+TO_REDACT: frozenset[str] = frozenset(
     {
-        "api_key",
-        "apikey",
+        CONF_API_KEY,
+        CONF_PASSWORD,
+        CONF_TOKEN,
         "access_token",
-        "auth",
-        "key",
-        "password",
+        "authorization",
+        "bearer",
+        "caller_key",
         "secret",
-        "sig",
-        "signature",
-        "token",
     }
 )
 
 
-def sanitize_diagnostic_url(raw_url: str) -> str:
-    """Redact embedded userinfo (`user:pass@`) and secret query parameters from a URL."""
+def redact_url_credentials(raw_url: str) -> str:
+    """Strip embedded `user:pass@` credentials from any HTTP(S) URL string."""
     try:
-        parts = urlsplit(raw_url)
+        parsed = urlsplit(raw_url)
     except ValueError:
-        return REDACTED
-    if not parts.scheme or not parts.netloc:
         return raw_url
-
-    netloc = parts.netloc
-    if "@" in netloc:
-        host_part = netloc.rsplit("@", 1)[1]
-        netloc = f"{REDACTED}:{REDACTED}@{host_part}"
-
-    query = parts.query
-    if query:
-        pairs = parse_qsl(query, keep_blank_values=True)
-        redacted_pairs = [
-            (k, REDACTED if k.lower() in _SENSITIVE_QUERY_KEYS else v) for k, v in pairs
-        ]
-        query = urlencode(redacted_pairs)
-
-    return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+    if not parsed.username and not parsed.password:
+        return raw_url
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{REDACTED}@{host}"
+    if parsed.port is not None:
+        netloc = f"{netloc}:{parsed.port}"
+    return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 
-def _sanitize_nested_urls(obj: Any) -> Any:
-    """Recursively sanitize URL strings in diagnostics structures."""
-    if isinstance(obj, dict):
-        out: dict[str, Any] = {}
-        for key, val in obj.items():
-            if key in {CONF_URL, CONF_HUB_URL, "url", "final_url"} and isinstance(val, str):
-                out[key] = sanitize_diagnostic_url(val)
-            else:
-                out[key] = _sanitize_nested_urls(val)
-        return out
-    if isinstance(obj, list):
-        return [_sanitize_nested_urls(item) for item in obj]
-    return obj
+def _sanitize_urls_recursive(value: Any) -> Any:
+    """Recursively scrub credentials from URL-like strings inside diagnostics."""
+    if isinstance(value, str):
+        if "://" in value and "@" in value:
+            return redact_url_credentials(value)
+        return value
+    if isinstance(value, Mapping):
+        return {k: _sanitize_urls_recursive(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_urls_recursive(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_urls_recursive(item) for item in value]
+    return value
 
 
 async def async_get_config_entry_diagnostics(
@@ -84,57 +67,54 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return redacted diagnostics for an EdgeFetch config entry."""
     runtime = entry.runtime_data
-    hub_data = runtime.hub_coordinator.data
+    hub_snap = runtime.hub_coordinator.data
 
-    watched_summary: dict[str, Any] = {}
-    for sub_id, coord in runtime.watched_coordinators.items():
-        snap = coord.data
-        watched_summary[sub_id] = {
-            "source_type": coord.source_type,
-            "field_path": coord.field_path,
-            "url": sanitize_diagnostic_url(coord.target_url),
-            "last_update_success": coord.last_update_success,
-            "snapshot": (
-                {
-                    "value": snap.value,
-                    "unit": snap.unit,
-                    "currency": snap.currency,
-                    "url": sanitize_diagnostic_url(snap.url),
-                    "fetched_at": snap.fetched_at.isoformat(),
-                    "via": snap.via,
-                    "extractor_id": snap.extractor_id,
-                }
-                if snap is not None
-                else None
-            ),
-        }
+    watched_summary: list[dict[str, Any]] = []
+    for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_WATCHED_PAGE):
+        coord = runtime.watched_coordinators.get(subentry.subentry_id)
+        snap = coord.data if coord is not None else None
+        watched_summary.append(
+            {
+                "subentry_id": subentry.subentry_id,
+                "title": subentry.title,
+                "config": dict(subentry.data),
+                "last_update_success": coord.last_update_success if coord else None,
+                "snapshot": (
+                    {
+                        "is_numeric": snap.is_numeric,
+                        "unit": snap.unit,
+                        "currency": snap.currency,
+                        "url": snap.url,
+                        "fetched_at": snap.fetched_at.isoformat(),
+                        "via": snap.via,
+                        "extractor_id": snap.extractor_id,
+                    }
+                    if snap is not None
+                    else None
+                ),
+            }
+        )
 
     raw_payload: dict[str, Any] = {
         "entry": {
-            "entry_id": entry.entry_id,
             "title": entry.title,
             "data": dict(entry.data),
             "options": dict(entry.options),
-            "subentries": {
-                sub_id: {
-                    "subentry_type": sub.subentry_type,
-                    "title": sub.title,
-                    "data": dict(sub.data),
-                }
-                for sub_id, sub in entry.subentries.items()
-            },
         },
         "hub": {
-            "connected": hub_data.connected,
-            "version": runtime.hub_version or hub_data.version,
+            "hub_url": runtime.client.hub_url,
+            "hub_version": runtime.hub_version,
             "adapter_count": runtime.adapter_count,
             "has_admin_read": runtime.has_admin_read,
-            "connected_nodes": hub_data.connected_nodes,
-            "distinct_public_ips": hub_data.distinct_public_ips,
-            "node_ids": hub_data.node_ids,
+            "connected": hub_snap.connected if hub_snap else False,
+            "connected_nodes": hub_snap.connected_nodes if hub_snap else None,
+            "distinct_public_ips": hub_snap.distinct_public_ips if hub_snap else 0,
+            "node_ids": list(hub_snap.node_ids) if hub_snap else [],
+            "daily_calls_used": runtime.call_tracker.calls_today,
+            "daily_call_cap": runtime.call_tracker.daily_cap,
         },
         "watched_pages": watched_summary,
     }
 
-    sanitized = _sanitize_nested_urls(raw_payload)
-    return async_redact_data(sanitized, TO_REDACT)
+    url_scrubbed = _sanitize_urls_recursive(raw_payload)
+    return async_redact_data(url_scrubbed, TO_REDACT)

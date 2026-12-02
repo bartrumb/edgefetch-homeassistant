@@ -1,4 +1,4 @@
-"""DataUpdateCoordinators for EdgeFetch Hub status and watched pages."""
+"""DataUpdateCoordinators and spend-protection tracker for EdgeFetch."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -26,9 +27,11 @@ from edgefetch import (
 )
 
 from .const import (
+    CONF_DAILY_CALL_CAP,
     CONF_FIELD_PATH,
     CONF_SCAN_INTERVAL_MINUTES,
     CONF_SOURCE_TYPE,
+    DEFAULT_DAILY_CALL_CAP,
     DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
     DOMAIN,
     HUB_POLL_INTERVAL,
@@ -42,6 +45,8 @@ if TYPE_CHECKING:
     from . import EdgeFetchConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+_USAGE_STORE_KEY = f"{DOMAIN}_daily_usage"
 
 _CURRENCY_SYMBOLS: dict[str, str] = {
     "$": "USD",
@@ -60,6 +65,94 @@ _PLAIN_NUMBER_RE = re.compile(r"^\s*([+-]?\d[\d,]*(?:\.\d+)?)\s*$")
 _ISO_CURRENCIES: frozenset[str] = frozenset(
     {"USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF", "SEK", "NOK", "DKK", "NZD"}
 )
+
+
+def daily_cap_issue_id(entry_id: str) -> str:
+    """Return the Repair issue ID for an entry's daily call cap."""
+    return f"daily_call_cap_{entry_id}"
+
+
+class DailyCallBudgetTracker:
+    """Per-entry UTC-day call counter enforcing `daily_call_cap` and Repairs."""
+
+    def __init__(self, hass: HomeAssistant, entry: EdgeFetchConfigEntry) -> None:
+        """Initialize tracker backed by `hass.data` so reloads preserve today's count."""
+        self._hass = hass
+        self._entry = entry
+        store: dict[str, dict[str, Any]] = hass.data.setdefault(_USAGE_STORE_KEY, {})
+        today = dt_util.utcnow().date().isoformat()
+        state = store.get(entry.entry_id)
+        if state is None or state.get("utc_date") != today:
+            store[entry.entry_id] = {"utc_date": today, "count": 0}
+        self._store = store
+
+    @property
+    def daily_cap(self) -> int:
+        """Return configured `daily_call_cap`."""
+        return int(self._entry.options.get(CONF_DAILY_CALL_CAP, DEFAULT_DAILY_CALL_CAP))
+
+    @property
+    def calls_today(self) -> int:
+        """Return calls made during the current UTC date."""
+        state = self._sync_day()
+        return int(state["count"])
+
+    def _sync_day(self) -> dict[str, Any]:
+        today = dt_util.utcnow().date().isoformat()
+        state = self._store.setdefault(
+            self._entry.entry_id,
+            {"utc_date": today, "count": 0},
+        )
+        if state["utc_date"] != today:
+            state["utc_date"] = today
+            state["count"] = 0
+            ir.async_delete_issue(
+                self._hass,
+                DOMAIN,
+                daily_cap_issue_id(self._entry.entry_id),
+            )
+        return state
+
+    def clear_issue_if_under_cap(self) -> None:
+        """Clear any active daily-cap Repair issue if current count is below `daily_cap`."""
+        state = self._sync_day()
+        if int(state["count"]) < self.daily_cap:
+            ir.async_delete_issue(
+                self._hass,
+                DOMAIN,
+                daily_cap_issue_id(self._entry.entry_id),
+            )
+
+    def consume_or_raise(self) -> None:
+        """Record one billable call, or create a Repair issue and raise if at cap."""
+        state = self._sync_day()
+        cap = self.daily_cap
+        issue_id = daily_cap_issue_id(self._entry.entry_id)
+
+        if int(state["count"]) >= cap:
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="daily_call_cap_reached",
+                translation_placeholders={
+                    "cap": str(cap),
+                    "title": self._entry.title,
+                },
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="daily_call_cap_reached",
+                translation_placeholders={
+                    "cap": str(cap),
+                    "title": self._entry.title,
+                },
+            )
+
+        state["count"] = int(state["count"]) + 1
+        ir.async_delete_issue(self._hass, DOMAIN, issue_id)
 
 
 @dataclass(slots=True, frozen=True)
@@ -259,12 +352,12 @@ class EdgeFetchHubCoordinator(DataUpdateCoordinator[HubStatusSnapshot]):
         self.has_admin_read = has_admin_read
 
     async def _async_update_data(self) -> HubStatusSnapshot:
-        """Poll `GET /health` and, if authorized, `GET /agents`."""
+        """Poll `GET /health` and, if authorized, `GET /agents` (liveness, not billed)."""
         try:
             health = await self.client.health()
         except EdgeFetchAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
-        except EdgeFetchConnectionError, EdgeFetchError:
+        except (EdgeFetchConnectionError, EdgeFetchError):
             return HubStatusSnapshot(connected=False)
 
         if not health.ok:
@@ -307,6 +400,7 @@ class EdgeFetchWatchedPageCoordinator(DataUpdateCoordinator[WatchedPageSnapshot]
         entry: EdgeFetchConfigEntry,
         subentry: ConfigSubentry,
         client: EdgeFetchClient,
+        call_tracker: DailyCallBudgetTracker,
     ) -> None:
         """Initialize the watched-page coordinator."""
         raw_minutes = int(
@@ -325,12 +419,18 @@ class EdgeFetchWatchedPageCoordinator(DataUpdateCoordinator[WatchedPageSnapshot]
         )
         self.subentry = subentry
         self.client = client
+        self.call_tracker = call_tracker
         self.target_url: str = str(subentry.data[CONF_URL])
         self.source_type: str = str(subentry.data.get(CONF_SOURCE_TYPE, SOURCE_ADAPTER_FIELD))
         self.field_path: str = str(subentry.data[CONF_FIELD_PATH])
 
     async def _async_update_data(self) -> WatchedPageSnapshot:
         """Fetch the watched page via EdgeFetch Hub and map the configured value."""
+        try:
+            self.call_tracker.consume_or_raise()
+        except HomeAssistantError as err:
+            raise UpdateFailed(str(err)) from err
+
         try:
             if self.source_type == SOURCE_RECORD_FIELD:
                 result = await self.client.scrape(

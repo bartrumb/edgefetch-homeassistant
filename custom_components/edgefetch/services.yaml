@@ -17,12 +17,13 @@ search:
         number:
           min: 1
           max: 20
-          mode: slider
+          mode: box
     time_range:
       required: false
+      example: "month"
       selector:
         select:
-          translation_key: "time_range"
+          translation_key: time_range
           options:
             - "day"
             - "week"
@@ -31,13 +32,24 @@ search:
     detail:
       required: false
       default: "standard"
+      example: "standard"
       selector:
         select:
-          translation_key: "search_detail"
+          translation_key: search_detail
           options:
             - "compact"
             - "standard"
             - "full"
+    budget_usd:
+      required: false
+      example: 0.01
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 0.001
+          mode: box
+          unit_of_measurement: "USD"
 
 scrape:
   fields:
@@ -48,18 +60,19 @@ scrape:
           integration: edgefetch
     url:
       required: true
-      example: "https://www.example.com/releases"
+      example: "https://rubygems.org/gems/rails"
       selector:
         text:
           type: url
     formats:
       required: false
-      default:
+      example:
         - "markdown"
+        - "records"
       selector:
         select:
           multiple: true
-          translation_key: "scrape_formats"
+          translation_key: scrape_formats
           options:
             - "markdown"
             - "records"
@@ -67,12 +80,12 @@ scrape:
             - "json"
     json_filter:
       required: false
-      example: ".items[0].price"
+      example: "$.version"
       selector:
         text:
     query:
       required: false
-      example: "breaking changes"
+      example: "latest release version and dependencies"
       selector:
         text:
 
@@ -86,17 +99,17 @@ extract:
     urls:
       required: true
       example:
-        - "https://www.example.com/docs"
+        - "https://rubygems.org/gems/rails"
       selector:
         object:
     query:
       required: false
-      example: "power consumption watts"
+      example: "license and download count"
       selector:
         text:
     chunks_per_source:
       required: false
-      default: 3
+      example: 3
       selector:
         number:
           min: 1
@@ -111,62 +124,66 @@ catalog:
         config_entry:
           integration: edgefetch
     url:
-      required: false
-      example: "https://shop.example.com"
+      required: true
+      example: "https://store.example.com"
       selector:
         text:
           type: url
-    catalog_id:
-      required: false
-      example: "cat_01JXYZ"
-      selector:
-        text:
     platform:
       required: false
-      default: "auto"
+      example: "auto"
       selector:
         select:
-          translation_key: "catalog_platform"
+          translation_key: catalog_platform
           options:
             - "auto"
             - "shopify"
             - "woocommerce"
     collection:
       required: false
-      example: "sensors"
+      example: "featured"
       selector:
         text:
     fields:
       required: false
-      default: "lean"
+      example: "lean"
       selector:
         select:
-          translation_key: "catalog_fields"
+          translation_key: catalog_fields
           options:
-            - "lean"
             - "full"
-    limit:
+            - "lean"
+    max_pages:
       required: false
-      default: 25
+      example: 3
       selector:
         number:
           min: 1
-          max: 100
+          max: 50
+          mode: box
+    limit:
+      required: false
+      example: 50
+      selector:
+        number:
+          min: 1
+          max: 250
           mode: box
     offset:
       required: false
-      default: 0
+      example: 0
       selector:
         number:
           min: 0
-          max: 100000
+          max: 10000
           mode: box
     available_only:
       required: false
+      example: true
       selector:
         boolean:
     query:
       required: false
-      example: "zigbee"
+      example: "zigbee coordinator"
       selector:
         text:

@@ -1,102 +1,172 @@
 {
   "config": {
-    "abort": {
-      "already_configured": "This EdgeFetch Hub is already configured.",
-      "reauth_successful": "Re-authentication was successful."
+    "step": {
+      "user": {
+        "title": "Connect to EdgeFetch Hub",
+        "description": "Enter the URL of your EdgeFetch Hub and a caller API key (`ef_...`).",
+        "data": {
+          "hub_url": "Hub URL",
+          "api_key": "Caller API key"
+        },
+        "data_description": {
+          "hub_url": "Base URL of your EdgeFetch Hub, such as {example_url}.",
+          "api_key": "Bearer caller key with `fetch` scope (and optional `admin-read` scope for worker node telemetry)."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate EdgeFetch Hub",
+        "description": "The caller API key for {hub_url} was rejected or expired. Enter a valid caller key.",
+        "data": {
+          "api_key": "Caller API key"
+        },
+        "data_description": {
+          "api_key": "Replacement Bearer caller key (`ef_...`) for the same EdgeFetch Hub."
+        }
+      },
+      "hassio_confirm": {
+        "title": "Set up discovered {addon}",
+        "description": "Home Assistant discovered the {addon} app running at {hub_url}. Enter its caller API key to finish setup.",
+        "data": {
+          "api_key": "Caller API key"
+        },
+        "data_description": {
+          "api_key": "Caller API key configured in the EdgeFetch app options."
+        }
+      }
     },
     "error": {
       "cannot_connect": "Failed to connect to the EdgeFetch Hub.",
-      "invalid_auth": "Invalid caller key or insufficient scope (`fetch` required).",
+      "invalid_auth": "Invalid or unauthorized caller API key.",
       "invalid_url": "Enter a valid HTTP or HTTPS Hub URL without embedded credentials.",
       "unknown": "Unexpected error communicating with the EdgeFetch Hub."
     },
-    "step": {
-      "hassio_confirm": {
-        "data": {
-          "api_key": "Caller key"
-        },
-        "data_description": {
-          "api_key": "Named caller key (`ef_...`) configured in the EdgeFetch Hub add-on."
-        },
-        "description": "Connect Home Assistant to the discovered {addon} add-on at `{hub_url}`.",
-        "title": "Discovered EdgeFetch Hub add-on"
-      },
-      "reauth_confirm": {
-        "data": {
-          "api_key": "Caller key"
-        },
-        "data_description": {
-          "api_key": "Replacement caller key (`ef_...`) with `fetch` scope."
-        },
-        "description": "The caller key for `{hub_url}` was rejected or expired. Enter a valid replacement key.",
-        "title": "Re-authenticate EdgeFetch Hub"
-      },
-      "user": {
-        "data": {
-          "api_key": "Caller key",
-          "hub_url": "Hub URL"
-        },
-        "data_description": {
-          "api_key": "Named caller key (`ef_prefix_secret`) with at least the `fetch` scope.",
-          "hub_url": "Base origin of your EdgeFetch Hub instance."
-        },
-        "description": "Connect to a self-hosted or Cloudflare-hosted EdgeFetch Hub.",
-        "title": "Connect to EdgeFetch Hub"
-      }
+    "abort": {
+      "already_configured": "This EdgeFetch Hub is already configured.",
+      "reauth_successful": "Reauthentication was successful.",
+      "unique_id_mismatch": "The replacement key belongs to a different EdgeFetch Hub."
     }
   },
   "config_subentries": {
     "watched_page": {
-      "abort": {
-        "already_configured": "This watched page and field path is already configured.",
-        "reconfigure_successful": "Watched page updated."
-      },
       "entry_type": "Watched page",
-      "error": {
-        "invalid_field_path": "Enter an adapter field name, record path, or JSON filter.",
-        "invalid_url": "Enter a valid HTTP or HTTPS URL without embedded credentials."
-      },
       "initiate_flow": {
-        "reconfigure": "Change watched page",
-        "user": "Add watched page"
+        "user": "Add watched page",
+        "reconfigure": "Change watched page"
       },
       "step": {
-        "reconfigure": {
-          "data": {
-            "field_path": "Field or filter path",
-            "name": "Name",
-            "scan_interval_minutes": "Update interval",
-            "source_type": "Value source",
-            "url": "Page URL"
-          },
-          "data_description": {
-            "field_path": "For example `price`, `records[0].price`, or `.current.temperature_2m`.",
-            "name": "Display name for the watched-page sensor.",
-            "scan_interval_minutes": "Polling interval in minutes (minimum 15 minutes).",
-            "source_type": "How EdgeFetch extracts the structured value from the page.",
-            "url": "Public URL fetched politely through EdgeFetch."
-          },
-          "description": "Update how EdgeFetch fetches and maps this watched page.",
-          "title": "Change watched page"
-        },
         "user": {
+          "title": "Add watched page",
+          "description": "Poll a structured value from an EdgeFetch adapter, record list, or JSON filter on a polite schedule (minimum 15 minutes).",
           "data": {
-            "field_path": "Field or filter path",
-            "name": "Name",
-            "scan_interval_minutes": "Update interval",
+            "name": "Sensor name",
+            "url": "Page URL",
             "source_type": "Value source",
-            "url": "Page URL"
+            "field_path": "Field path or JSON filter",
+            "scan_interval_minutes": "Polling interval"
           },
           "data_description": {
-            "field_path": "For example `price`, `records[0].price`, or `.current.temperature_2m`.",
             "name": "Display name for the watched-page sensor.",
-            "scan_interval_minutes": "Polling interval in minutes (minimum 15 minutes).",
-            "source_type": "How EdgeFetch extracts the structured value from the page.",
-            "url": "Public URL fetched politely through EdgeFetch."
+            "url": "Public HTTP or HTTPS URL to fetch through EdgeFetch.",
+            "source_type": "How EdgeFetch extracts the scalar value from the response.",
+            "field_path": "Adapter metadata path (e.g. `downloads`), record field (e.g. `records[0].price`), or JSON filter (e.g. `$.price`).",
+            "scan_interval_minutes": "Minutes between refreshes (15 to 1440)."
+          }
+        },
+        "reconfigure": {
+          "title": "Change watched page",
+          "description": "Update the URL, value source, or polling interval for this watched-page sensor.",
+          "data": {
+            "name": "Sensor name",
+            "url": "Page URL",
+            "source_type": "Value source",
+            "field_path": "Field path or JSON filter",
+            "scan_interval_minutes": "Polling interval"
           },
-          "description": "Track a structured field from one URL using EdgeFetch's site adapters, records, or JSON filter.",
-          "title": "Add watched page"
+          "data_description": {
+            "name": "Display name for the watched-page sensor.",
+            "url": "Public HTTP or HTTPS URL to fetch through EdgeFetch.",
+            "source_type": "How EdgeFetch extracts the scalar value from the response.",
+            "field_path": "Adapter metadata path, record field, or JSON filter expression.",
+            "scan_interval_minutes": "Minutes between refreshes (15 to 1440)."
+          }
         }
+      },
+      "error": {
+        "empty_field_path": "Enter a field path or JSON filter expression.",
+        "empty_name": "Enter a name for the watched-page sensor.",
+        "invalid_url": "Enter a valid HTTP or HTTPS URL without embedded credentials."
+      },
+      "abort": {
+        "already_configured": "This watched page and field path are already configured.",
+        "reconfigure_successful": "Watched page updated."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "EdgeFetch options & spend protection",
+        "description": "Configure default action parameters and daily spend protection limits.",
+        "data": {
+          "max_results": "Default max search results",
+          "default_formats": "Default scrape formats",
+          "daily_call_cap": "Daily API call cap",
+          "search_budget_usd": "Per-search budget cap"
+        },
+        "data_description": {
+          "max_results": "Default number of search hits returned by `edgefetch.search` and `web_search` (1 to 20).",
+          "default_formats": "Formats requested by `edgefetch.scrape` when `formats` is omitted.",
+          "daily_call_cap": "Maximum billable Hub requests (`search`, `scrape`, `extract`, `catalog`, and watched-page refreshes) per UTC day before EdgeFetch pauses calls and raises a Home Assistant Repair warning.",
+          "search_budget_usd": "Maximum USD budget sent as `budgetUsd` on every search request (`0` restricts the Hub to free search providers only)."
+        }
+      }
+    },
+    "error": {
+      "empty_formats": "Select at least one default scrape format."
+    }
+  },
+  "selector": {
+    "scrape_formats": {
+      "options": {
+        "markdown": "Markdown",
+        "records": "Structured records",
+        "links": "Page links",
+        "json": "JSON data"
+      }
+    },
+    "source_type": {
+      "options": {
+        "adapter_field": "Adapter or metadata field",
+        "record_field": "Structured record field (e.g. records[0].price)",
+        "json_filter": "JSON filter expression"
+      }
+    },
+    "time_range": {
+      "options": {
+        "day": "Past 24 hours",
+        "week": "Past week",
+        "month": "Past month",
+        "year": "Past year"
+      }
+    },
+    "search_detail": {
+      "options": {
+        "compact": "Compact",
+        "standard": "Standard",
+        "full": "Full"
+      }
+    },
+    "catalog_platform": {
+      "options": {
+        "auto": "Auto-detect",
+        "shopify": "Shopify",
+        "woocommerce": "WooCommerce"
+      }
+    },
+    "catalog_fields": {
+      "options": {
+        "full": "Full product fields",
+        "lean": "Lean summary fields"
       }
     }
   },
@@ -109,209 +179,162 @@
     "sensor": {
       "connected_nodes": {
         "name": "Connected worker nodes"
-      },
-      "watched_page": {
-        "name": "Watched value"
-      }
-    }
-  },
-  "exceptions": {
-    "cannot_connect": {
-      "message": "Could not connect to the EdgeFetch Hub at {hub_url}."
-    },
-    "catalog_missing_target": {
-      "message": "Provide either a storefront URL or an existing catalog ID."
-    },
-    "hub_request_failed": {
-      "message": "EdgeFetch Hub request failed: {reason}"
-    },
-    "invalid_auth": {
-      "message": "Authentication with the EdgeFetch Hub failed. Check your caller key."
-    },
-    "invalid_request": {
-      "message": "EdgeFetch rejected the request: {reason}"
-    },
-    "rate_limited": {
-      "message": "EdgeFetch rate limit reached: {reason}"
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "data": {
-          "default_formats": "Default scrape formats",
-          "max_results": "Default max search results"
-        },
-        "description": "Configure defaults used when actions or AI tools omit optional parameters.",
-        "title": "EdgeFetch options"
-      }
-    }
-  },
-  "selector": {
-    "catalog_fields": {
-      "options": {
-        "full": "Full product details",
-        "lean": "Lean summary fields"
-      }
-    },
-    "catalog_platform": {
-      "options": {
-        "auto": "Auto-detect",
-        "shopify": "Shopify",
-        "woocommerce": "WooCommerce"
-      }
-    },
-    "scrape_formats": {
-      "options": {
-        "json": "Structured JSON",
-        "links": "Page links",
-        "markdown": "Markdown",
-        "records": "Structured records"
-      }
-    },
-    "search_detail": {
-      "options": {
-        "compact": "Compact",
-        "full": "Full",
-        "standard": "Standard"
-      }
-    },
-    "source_type": {
-      "options": {
-        "adapter_field": "Adapter structured field",
-        "json_filter": "JSON filter path",
-        "record_field": "Records index and field"
-      }
-    },
-    "time_range": {
-      "options": {
-        "day": "Past 24 hours",
-        "month": "Past month",
-        "week": "Past week",
-        "year": "Past year"
       }
     }
   },
   "services": {
-    "catalog": {
-      "description": "Fetch or page structured product records from a Shopify or WooCommerce storefront via EdgeFetch.",
-      "fields": {
-        "available_only": {
-          "description": "Only return in-stock items.",
-          "name": "Available only"
-        },
-        "catalog_id": {
-          "description": "Existing catalog snapshot ID when paging cached results.",
-          "name": "Catalog ID"
-        },
-        "collection": {
-          "description": "Optional storefront collection handle to scope extraction.",
-          "name": "Collection"
-        },
-        "config_entry_id": {
-          "description": "The EdgeFetch Hub instance to query.",
-          "name": "EdgeFetch Hub"
-        },
-        "fields": {
-          "description": "Field verbosity for returned product records.",
-          "name": "Field set"
-        },
-        "limit": {
-          "description": "Maximum number of product records to return.",
-          "name": "Limit"
-        },
-        "offset": {
-          "description": "Record offset for pagination.",
-          "name": "Offset"
-        },
-        "platform": {
-          "description": "Storefront platform or automatic detection.",
-          "name": "Platform"
-        },
-        "query": {
-          "description": "Optional search filter applied to storefront records.",
-          "name": "Filter query"
-        },
-        "url": {
-          "description": "Public storefront URL to inspect.",
-          "name": "Storefront URL"
-        }
-      },
-      "name": "Read storefront catalog"
-    },
-    "extract": {
-      "description": "Extract BM25-ranked passages matching a query across 1 to 20 URLs via EdgeFetch.",
-      "fields": {
-        "chunks_per_source": {
-          "description": "Maximum ranked passages returned per URL.",
-          "name": "Passages per URL"
-        },
-        "config_entry_id": {
-          "description": "The EdgeFetch Hub instance to query.",
-          "name": "EdgeFetch Hub"
-        },
-        "query": {
-          "description": "Question or topic used to rank passages.",
-          "name": "Query"
-        },
-        "urls": {
-          "description": "List of public URLs to extract passages from.",
-          "name": "URLs"
-        }
-      },
-      "name": "Extract relevant passages"
-    },
-    "scrape": {
-      "description": "Read a URL through EdgeFetch's 491 site adapters and return Markdown, structured records, links, or JSON.",
-      "fields": {
-        "config_entry_id": {
-          "description": "The EdgeFetch Hub instance to query.",
-          "name": "EdgeFetch Hub"
-        },
-        "formats": {
-          "description": "Output formats to request from the EdgeFetch Hub.",
-          "name": "Formats"
-        },
-        "json_filter": {
-          "description": "Optional JSON path filter applied by the EdgeFetch Hub.",
-          "name": "JSON filter"
-        },
-        "query": {
-          "description": "Optional query to focus extracted passages.",
-          "name": "Focus query"
-        },
-        "url": {
-          "description": "Public URL to read via EdgeFetch.",
-          "name": "URL"
-        }
-      },
-      "name": "Read structured web page"
-    },
     "search": {
-      "description": "Search the public web through EdgeFetch and return ranked results.",
+      "name": "Search web",
+      "description": "Search the web through your EdgeFetch Hub and return ranked results.",
       "fields": {
         "config_entry_id": {
-          "description": "The EdgeFetch Hub instance to query.",
-          "name": "EdgeFetch Hub"
+          "name": "EdgeFetch Hub",
+          "description": "The EdgeFetch Hub config entry to run the search on."
         },
-        "detail": {
-          "description": "Amount of snippet or Markdown detail per result.",
-          "name": "Detail level"
+        "query": {
+          "name": "Query",
+          "description": "Search query string."
         },
         "max_results": {
-          "description": "Maximum number of results to return (1–20).",
-          "name": "Max results"
-        },
-        "query": {
-          "description": "Web search query.",
-          "name": "Query"
+          "name": "Maximum results",
+          "description": "Maximum number of results to return (1 to 20). Defaults to the integration option."
         },
         "time_range": {
-          "description": "Optional recency filter.",
-          "name": "Time range"
+          "name": "Time range",
+          "description": "Optional recency filter for search results."
+        },
+        "detail": {
+          "name": "Detail level",
+          "description": "Amount of metadata and snippet detail to include per hit."
+        },
+        "budget_usd": {
+          "name": "Search budget (USD)",
+          "description": "Optional per-call USD budget override (capped at the entry's `search_budget_usd` option; `0` uses free providers only)."
         }
-      },
-      "name": "Search the web"
+      }
+    },
+    "scrape": {
+      "name": "Fetch structured page",
+      "description": "Fetch a URL through EdgeFetch's 491 site adapters and Markdown converter, capped at 20,000 Markdown characters.",
+      "fields": {
+        "config_entry_id": {
+          "name": "EdgeFetch Hub",
+          "description": "The EdgeFetch Hub config entry to use."
+        },
+        "url": {
+          "name": "URL",
+          "description": "Public URL to fetch."
+        },
+        "formats": {
+          "name": "Formats",
+          "description": "Output formats to request (`markdown`, `records`, `links`, `json`)."
+        },
+        "json_filter": {
+          "name": "JSON filter",
+          "description": "Optional JSON filter expression applied by the EdgeFetch Hub."
+        },
+        "query": {
+          "name": "Focus query",
+          "description": "Optional query hint used by the EdgeFetch Hub to focus extracted sections."
+        }
+      }
+    },
+    "extract": {
+      "name": "Extract relevant passages",
+      "description": "Fetch 1 to 20 URLs and return BM25 query-ranked passages from your EdgeFetch Hub.",
+      "fields": {
+        "config_entry_id": {
+          "name": "EdgeFetch Hub",
+          "description": "The EdgeFetch Hub config entry to use."
+        },
+        "urls": {
+          "name": "URLs",
+          "description": "List of 1 to 20 public URLs to extract passages from."
+        },
+        "query": {
+          "name": "Query",
+          "description": "Topic or question used to rank relevant passages."
+        },
+        "chunks_per_source": {
+          "name": "Passages per URL",
+          "description": "Maximum number of ranked passages to return per URL (1 to 10)."
+        }
+      }
+    },
+    "catalog": {
+      "name": "Read storefront catalog",
+      "description": "Extract or page structured product records from a Shopify or WooCommerce storefront.",
+      "fields": {
+        "config_entry_id": {
+          "name": "EdgeFetch Hub",
+          "description": "The EdgeFetch Hub config entry to use."
+        },
+        "url": {
+          "name": "Storefront URL",
+          "description": "Base URL of the storefront."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Storefront platform (`auto`, `shopify`, or `woocommerce`)."
+        },
+        "collection": {
+          "name": "Collection",
+          "description": "Optional collection handle or slug to narrow products."
+        },
+        "fields": {
+          "name": "Field set",
+          "description": "Return `full` or `lean` product fields."
+        },
+        "max_pages": {
+          "name": "Maximum pages",
+          "description": "Maximum catalog pages to traverse (1 to 50)."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of product records to return (1 to 250)."
+        },
+        "offset": {
+          "name": "Offset",
+          "description": "Pagination offset into the catalog."
+        },
+        "available_only": {
+          "name": "In-stock only",
+          "description": "Only return currently available products."
+        },
+        "query": {
+          "name": "Filter query",
+          "description": "Optional keyword filter applied to catalog items."
+        }
+      }
+    }
+  },
+  "issues": {
+    "daily_call_cap_reached": {
+      "title": "Daily API call cap reached for {title}",
+      "description": "{title} has reached its configured limit of {cap} EdgeFetch API calls for the current UTC day. Further `search`, `scrape`, `extract`, `catalog`, and watched-page requests are paused until 00:00 UTC, or until you raise **Daily API call cap** under **Configure** on the integration entry."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Cannot connect to EdgeFetch Hub at {hub_url}."
+    },
+    "invalid_auth": {
+      "message": "Authentication with EdgeFetch Hub failed. Check your caller API key."
+    },
+    "invalid_action_input": {
+      "message": "Invalid EdgeFetch request parameters: {error}"
+    },
+    "action_auth_failed": {
+      "message": "EdgeFetch rejected the caller API key or scope: {error}"
+    },
+    "action_rate_limited": {
+      "message": "EdgeFetch rate limit reached: {error}"
+    },
+    "action_failed": {
+      "message": "EdgeFetch request failed: {error}"
+    },
+    "daily_call_cap_reached": {
+      "message": "{title} reached its daily limit of {cap} EdgeFetch API calls. Increase the daily cap in integration options or wait for the next UTC day."
     }
   }
 }

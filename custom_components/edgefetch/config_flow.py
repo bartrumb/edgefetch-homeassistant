@@ -1,4 +1,4 @@
-"""Config flow, options flow, Hass.io discovery, and watched-page subentries for EdgeFetch."""
+"""Config flow, options flow, and watched-page subentry flow for EdgeFetch."""
 
 from __future__ import annotations
 
@@ -34,25 +34,35 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from edgefetch import (
+    CapabilitiesStatus,
     EdgeFetchAuthError,
     EdgeFetchClient,
     EdgeFetchConnectionError,
     EdgeFetchError,
+    HealthStatus,
 )
 
 from .const import (
+    CONF_DAILY_CALL_CAP,
     CONF_DEFAULT_FORMATS,
     CONF_FIELD_PATH,
     CONF_HUB_URL,
     CONF_IS_ADDON,
     CONF_MAX_RESULTS,
     CONF_SCAN_INTERVAL_MINUTES,
+    CONF_SEARCH_BUDGET_USD,
     CONF_SOURCE_TYPE,
+    DEFAULT_DAILY_CALL_CAP,
     DEFAULT_FORMATS,
     DEFAULT_MAX_RESULTS,
+    DEFAULT_SEARCH_BUDGET_USD,
     DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
     DOMAIN,
+    MAX_DAILY_CALL_CAP,
+    MAX_SEARCH_BUDGET_USD,
     MAX_WATCHED_SCAN_INTERVAL_MINUTES,
+    MIN_DAILY_CALL_CAP,
+    MIN_SEARCH_BUDGET_USD,
     MIN_WATCHED_SCAN_INTERVAL_MINUTES,
     SOURCE_ADAPTER_FIELD,
     SUBENTRY_TYPE_WATCHED_PAGE,
@@ -62,126 +72,177 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+STEP_USER_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_HUB_URL): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.URL)
+        ),
+        probatio.Required(CONF_API_KEY): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+    }
+)
 
-def _canonical_origin(url: str) -> str:
-    """Normalize an HTTP(S) URL to `scheme://host[:port]` lowercase."""
-    parsed = urlsplit(url.strip().rstrip("/"))
-    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+STEP_API_KEY_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_API_KEY): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
+    }
+)
+
+OPTIONS_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_MAX_RESULTS, default=DEFAULT_MAX_RESULTS): NumberSelector(
+            NumberSelectorConfig(
+                min=1,
+                max=20,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+            )
+        ),
+        probatio.Required(
+            CONF_DEFAULT_FORMATS,
+            default=list(DEFAULT_FORMATS),
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=list(SUPPORTED_SCRAPE_FORMATS),
+                multiple=True,
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key="scrape_formats",
+            )
+        ),
+        probatio.Required(
+            CONF_DAILY_CALL_CAP,
+            default=DEFAULT_DAILY_CALL_CAP,
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_DAILY_CALL_CAP,
+                max=MAX_DAILY_CALL_CAP,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+            )
+        ),
+        probatio.Required(
+            CONF_SEARCH_BUDGET_USD,
+            default=DEFAULT_SEARCH_BUDGET_USD,
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_SEARCH_BUDGET_USD,
+                max=MAX_SEARCH_BUDGET_USD,
+                step=0.001,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="USD",
+            )
+        ),
+    }
+)
+
+WATCHED_PAGE_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONF_NAME): TextSelector(),
+        probatio.Required(CONF_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+        probatio.Required(
+            CONF_SOURCE_TYPE,
+            default=SOURCE_ADAPTER_FIELD,
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=list(SUPPORTED_SOURCE_TYPES),
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key="source_type",
+            )
+        ),
+        probatio.Required(CONF_FIELD_PATH): TextSelector(),
+        probatio.Required(
+            CONF_SCAN_INTERVAL_MINUTES,
+            default=DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
+        ): NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_WATCHED_SCAN_INTERVAL_MINUTES,
+                max=MAX_WATCHED_SCAN_INTERVAL_MINUTES,
+                step=1,
+                mode=NumberSelectorMode.BOX,
+                unit_of_measurement="min",
+            )
+        ),
+    }
+)
 
 
-def _is_valid_http_url(url: str) -> bool:
-    """Return True when `url` is a valid http:// or https:// URL without userinfo."""
-    try:
-        parsed = urlsplit(url.strip())
-    except ValueError:
-        return False
+def _validate_http_url(raw_url: str) -> str | None:
+    """Validate an http:// or https:// URL without embedded credentials."""
+    cleaned = raw_url.strip()
+    parsed = urlsplit(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return False
-    return not (parsed.username or parsed.password)
+        return None
+    if parsed.username or parsed.password:
+        return None
+    return cleaned
 
 
-async def _async_probe_hub_identity(hass: HomeAssistant, hub_url: str) -> str:
-    """Resolve a stable Hub unique ID without requiring authentication."""
+async def _async_validate_hub_connection(
+    hass: HomeAssistant,
+    hub_url: str,
+    api_key: str,
+) -> tuple[str, str, HealthStatus, CapabilitiesStatus]:
+    """Validate Hub URL + caller key via `health()` and `capabilities()`."""
     session = async_get_clientsession(hass)
-    client = EdgeFetchClient(hub_url=hub_url, api_key="probe", session=session)
+    client = EdgeFetchClient(
+        hub_url=hub_url,
+        api_key=api_key,
+        session=session,
+    )
+    health = await client.health()
+    if not health.ok:
+        raise EdgeFetchConnectionError(f"EdgeFetch Hub at {client.hub_url} reported unhealthy")
+
+    caps = await client.capabilities()
+
+    openapi_orig: str | None = None
+    if not health.hub_id and not caps.public_origin:
+        try:
+            openapi_orig = await client.openapi_origin()
+        except (EdgeFetchConnectionError, EdgeFetchError):
+            openapi_orig = None
+
+    unique_id = health.hub_id or caps.public_origin or openapi_orig or client.hub_url.lower()
+    return client.hub_url, unique_id, health, caps
+
+
+async def _async_probe_unauthenticated_unique_id(
+    hass: HomeAssistant,
+    hub_url: str,
+) -> str:
+    """Best-effort unauthenticated identity probe for Supervisor discovery."""
+    session = async_get_clientsession(hass)
+    try:
+        client = EdgeFetchClient(hub_url=hub_url, api_key="", session=session)
+    except EdgeFetchError:
+        return hub_url.strip().rstrip("/").lower()
+
     try:
         health = await client.health()
         if health.hub_id:
             return health.hub_id
-    except EdgeFetchError:
-        pass
+    except (EdgeFetchConnectionError, EdgeFetchError):
+        return client.hub_url.lower()
+
     try:
-        oa_origin = await client.openapi_origin()
-        if oa_origin and _is_valid_http_url(oa_origin):
-            return _canonical_origin(oa_origin)
-    except EdgeFetchError:
+        openapi_orig = await client.openapi_origin()
+        if openapi_orig:
+            return openapi_orig
+    except (EdgeFetchConnectionError, EdgeFetchError):
         pass
-    return _canonical_origin(client.hub_url)
+
+    return client.hub_url.lower()
 
 
-async def _async_validate_hub_credentials(
-    hass: HomeAssistant,
-    hub_url: str,
-    api_key: str,
-) -> tuple[str, str]:
-    """Validate Hub liveness + caller key and return `(normalized_hub_url, unique_id)`."""
-    session = async_get_clientsession(hass)
-    client = EdgeFetchClient(hub_url=hub_url, api_key=api_key, session=session)
-
-    health = await client.health()
-    if not health.ok:
-        raise EdgeFetchConnectionError("Hub /health reported ok=false")
-
-    caps = await client.capabilities()
-
-    unique_id = health.hub_id
-    if not unique_id and caps.public_origin and _is_valid_http_url(caps.public_origin):
-        unique_id = _canonical_origin(caps.public_origin)
-    if not unique_id:
-        try:
-            oa_origin = await client.openapi_origin()
-            if oa_origin and _is_valid_http_url(oa_origin):
-                unique_id = _canonical_origin(oa_origin)
-        except EdgeFetchError:
-            unique_id = None
-    if not unique_id:
-        unique_id = _canonical_origin(client.hub_url)
-
-    return client.hub_url, unique_id
-
-
-def _build_user_schema(default_url: str = "https://hub.example.com") -> probatio.Schema:
-    return probatio.Schema(
-        {
-            probatio.Required(CONF_HUB_URL, default=default_url): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.URL)
-            ),
-            probatio.Required(CONF_API_KEY): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.PASSWORD)
-            ),
-        }
-    )
-
-
-def _build_key_only_schema() -> probatio.Schema:
-    return probatio.Schema(
-        {
-            probatio.Required(CONF_API_KEY): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.PASSWORD)
-            ),
-        }
-    )
-
-
-def _build_watched_page_schema() -> probatio.Schema:
-    return probatio.Schema(
-        {
-            probatio.Required(CONF_NAME): TextSelector(TextSelectorConfig()),
-            probatio.Required(CONF_URL): TextSelector(
-                TextSelectorConfig(type=TextSelectorType.URL)
-            ),
-            probatio.Required(CONF_SOURCE_TYPE, default=SOURCE_ADAPTER_FIELD): SelectSelector(
-                SelectSelectorConfig(
-                    options=list(SUPPORTED_SOURCE_TYPES),
-                    mode=SelectSelectorMode.DROPDOWN,
-                    translation_key="source_type",
-                )
-            ),
-            probatio.Required(CONF_FIELD_PATH): TextSelector(TextSelectorConfig()),
-            probatio.Required(
-                CONF_SCAN_INTERVAL_MINUTES,
-                default=DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=MIN_WATCHED_SCAN_INTERVAL_MINUTES,
-                    max=MAX_WATCHED_SCAN_INTERVAL_MINUTES,
-                    step=1,
-                    mode=NumberSelectorMode.BOX,
-                    unit_of_measurement="min",
-                )
-            ),
-        }
-    )
+def _hub_title(normalized_url: str, *, addon_name: str | None = None) -> str:
+    """Build a human-friendly config entry title."""
+    if addon_name:
+        return addon_name
+    host = urlsplit(normalized_url).netloc or normalized_url
+    return f"EdgeFetch ({host})"
 
 
 class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -192,116 +253,150 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize flow state."""
         self._hassio_hub_url: str | None = None
-        self._hassio_addon_name: str = "EdgeFetch"
+        self._hassio_addon_name: str | None = None
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> EdgeFetchOptionsFlow:
-        """Return the options flow handler."""
+        """Create the options flow handler."""
         return EdgeFetchOptionsFlow()
 
     @classmethod
     @callback
     def async_get_supported_subentry_types(
-        cls, config_entry: ConfigEntry
+        cls,
+        config_entry: ConfigEntry,
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Return supported config subentry flows."""
+        """Return supported subentry flows for EdgeFetch."""
         return {SUBENTRY_TYPE_WATCHED_PAGE: WatchedPageSubentryFlow}
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Handle manual setup via Hub URL and caller key."""
+    async def async_step_user(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Handle initial setup initiated by the user."""
         errors: dict[str, str] = {}
-        suggested_url = "https://hub.example.com"
 
         if user_input is not None:
             raw_url = str(user_input[CONF_HUB_URL]).strip()
             raw_key = str(user_input[CONF_API_KEY]).strip()
-            suggested_url = raw_url
-
-            if not _is_valid_http_url(raw_url):
-                errors[CONF_HUB_URL] = "invalid_url"
+            if not raw_key:
+                errors[CONF_API_KEY] = "invalid_auth"
             else:
                 try:
-                    norm_url, unique_id = await _async_validate_hub_credentials(
-                        self.hass, raw_url, raw_key
+                    normalized_url, unique_id, _, _ = await _async_validate_hub_connection(
+                        self.hass,
+                        raw_url,
+                        raw_key,
                     )
                 except EdgeFetchAuthError:
                     errors["base"] = "invalid_auth"
                 except EdgeFetchConnectionError:
                     errors["base"] = "cannot_connect"
                 except EdgeFetchError as err:
-                    errors["base"] = (
-                        "invalid_url" if err.code == "invalid_hub_url" else "cannot_connect"
-                    )
+                    if err.code == "invalid_hub_url":
+                        errors[CONF_HUB_URL] = "invalid_url"
+                    else:
+                        errors["base"] = "cannot_connect"
                 except Exception:
                     _LOGGER.exception("Unexpected error validating EdgeFetch Hub")
                     errors["base"] = "unknown"
                 else:
                     await self.async_set_unique_id(unique_id)
                     self._abort_if_unique_id_configured()
-                    host_label = urlsplit(norm_url).netloc
                     return self.async_create_entry(
-                        title=f"EdgeFetch ({host_label})",
+                        title=_hub_title(normalized_url),
                         data={
-                            CONF_HUB_URL: norm_url,
+                            CONF_HUB_URL: normalized_url,
                             CONF_API_KEY: raw_key,
                             CONF_IS_ADDON: False,
                         },
                     )
 
+        schema = (
+            self.add_suggested_values_to_schema(STEP_USER_DATA_SCHEMA, user_input)
+            if user_input is not None
+            else STEP_USER_DATA_SCHEMA
+        )
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_user_schema(suggested_url),
+            data_schema=schema,
+            description_placeholders={"example_url": "https://hub.example.com"},
             errors=errors,
         )
 
-    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+    async def async_step_reauth(
+        self,
+        entry_data: Mapping[str, Any],
+    ) -> ConfigFlowResult:
         """Start reauthentication when a caller key expires or is revoked."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Confirm a replacement caller key for an existing EdgeFetch Hub."""
+        """Prompt for a replacement caller key and reload the entry."""
         reauth_entry = self._get_reauth_entry()
         hub_url = str(reauth_entry.data[CONF_HUB_URL])
         errors: dict[str, str] = {}
 
         if user_input is not None:
             raw_key = str(user_input[CONF_API_KEY]).strip()
-            try:
-                await _async_validate_hub_credentials(self.hass, hub_url, raw_key)
-            except EdgeFetchAuthError:
-                errors["base"] = "invalid_auth"
-            except EdgeFetchConnectionError, EdgeFetchError:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error during EdgeFetch reauth")
-                errors["base"] = "unknown"
+            if not raw_key:
+                errors[CONF_API_KEY] = "invalid_auth"
             else:
-                return self.async_update_reload_and_abort(
-                    reauth_entry,
-                    data_updates={CONF_API_KEY: raw_key},
-                )
+                try:
+                    _, unique_id, _, _ = await _async_validate_hub_connection(
+                        self.hass,
+                        hub_url,
+                        raw_key,
+                    )
+                except EdgeFetchAuthError:
+                    errors["base"] = "invalid_auth"
+                except (EdgeFetchConnectionError, EdgeFetchError):
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error during EdgeFetch reauthentication")
+                    errors["base"] = "unknown"
+                else:
+                    if reauth_entry.unique_id is not None:
+                        await self.async_set_unique_id(unique_id)
+                        self._abort_if_unique_id_mismatch()
+                    return self.async_update_reload_and_abort(
+                        reauth_entry,
+                        data_updates={CONF_API_KEY: raw_key},
+                    )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=_build_key_only_schema(),
+            data_schema=STEP_API_KEY_SCHEMA,
             description_placeholders={"hub_url": hub_url},
             errors=errors,
         )
 
-    async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
-        """Handle Supervisor discovery announced by the local EdgeFetch add-on."""
+    async def async_step_hassio(
+        self,
+        discovery_info: HassioServiceInfo,
+    ) -> ConfigFlowResult:
+        """Handle Supervisor discovery from the local EdgeFetch add-on in hub mode."""
         cfg = discovery_info.config
-        host = str(cfg.get("host", "127.0.0.1")).strip()
-        port = int(cfg.get("port", 8788))
-        scheme = "https" if cfg.get("ssl") else "http"
-        hub_url = f"{scheme}://{host}:{port}"
+        if isinstance(cfg.get("url"), str) and cfg["url"].strip():
+            hub_url = cfg["url"].strip().rstrip("/")
+        else:
+            host = str(cfg.get("host", "127.0.0.1")).strip()
+            port = int(cfg.get("port", 8788))
+            scheme = "https" if cfg.get("ssl") else "http"
+            hub_url = f"{scheme}://{host}:{port}"
 
-        unique_id = await _async_probe_hub_identity(self.hass, hub_url)
+        unique_id = await _async_probe_unauthenticated_unique_id(self.hass, hub_url)
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured(updates={CONF_HUB_URL: hub_url})
+        self._abort_if_unique_id_configured(
+            updates={
+                CONF_HUB_URL: hub_url,
+                CONF_IS_ADDON: True,
+            }
+        )
 
         self._hassio_hub_url = hub_url
         self._hassio_addon_name = discovery_info.name or "EdgeFetch"
@@ -309,40 +404,54 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_hassio_confirm()
 
     async def async_step_hassio_confirm(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Confirm setup of the discovered EdgeFetch add-on Hub."""
+        """Confirm Supervisor add-on discovery by entering the caller key."""
         assert self._hassio_hub_url is not None
+        addon_name = self._hassio_addon_name or "EdgeFetch"
         errors: dict[str, str] = {}
 
         if user_input is not None:
             raw_key = str(user_input[CONF_API_KEY]).strip()
-            try:
-                norm_url, _ = await _async_validate_hub_credentials(
-                    self.hass, self._hassio_hub_url, raw_key
-                )
-            except EdgeFetchAuthError:
-                errors["base"] = "invalid_auth"
-            except EdgeFetchConnectionError, EdgeFetchError:
-                errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error confirming EdgeFetch add-on")
-                errors["base"] = "unknown"
+            if not raw_key:
+                errors[CONF_API_KEY] = "invalid_auth"
             else:
-                return self.async_create_entry(
-                    title=self._hassio_addon_name,
-                    data={
-                        CONF_HUB_URL: norm_url,
-                        CONF_API_KEY: raw_key,
-                        CONF_IS_ADDON: True,
-                    },
-                )
+                try:
+                    normalized_url, unique_id, _, _ = await _async_validate_hub_connection(
+                        self.hass,
+                        self._hassio_hub_url,
+                        raw_key,
+                    )
+                except EdgeFetchAuthError:
+                    errors["base"] = "invalid_auth"
+                except (EdgeFetchConnectionError, EdgeFetchError):
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    _LOGGER.exception("Unexpected error confirming EdgeFetch add-on")
+                    errors["base"] = "unknown"
+                else:
+                    await self.async_set_unique_id(unique_id)
+                    self._abort_if_unique_id_configured(
+                        updates={
+                            CONF_HUB_URL: normalized_url,
+                            CONF_IS_ADDON: True,
+                        }
+                    )
+                    return self.async_create_entry(
+                        title=_hub_title(normalized_url, addon_name=addon_name),
+                        data={
+                            CONF_HUB_URL: normalized_url,
+                            CONF_API_KEY: raw_key,
+                            CONF_IS_ADDON: True,
+                        },
+                    )
 
         return self.async_show_form(
             step_id="hassio_confirm",
-            data_schema=_build_key_only_schema(),
+            data_schema=STEP_API_KEY_SCHEMA,
             description_placeholders={
-                "addon": self._hassio_addon_name,
+                "addon": addon_name,
                 "hub_url": self._hassio_hub_url,
             },
             errors=errors,
@@ -350,142 +459,177 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EdgeFetchOptionsFlow(OptionsFlowWithReload):
-    """Options flow for default search count and scrape formats."""
+    """Manage default action options for an EdgeFetch config entry."""
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Manage EdgeFetch options."""
+    async def async_step_init(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Configure default max_results and default_formats."""
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            formats = list(user_input.get(CONF_DEFAULT_FORMATS, []))
+            if not formats:
+                errors[CONF_DEFAULT_FORMATS] = "empty_formats"
+            else:
+                return self.async_create_entry(
+                    data={
+                        CONF_MAX_RESULTS: int(user_input[CONF_MAX_RESULTS]),
+                        CONF_DEFAULT_FORMATS: formats,
+                        CONF_DAILY_CALL_CAP: int(
+                            user_input.get(CONF_DAILY_CALL_CAP, DEFAULT_DAILY_CALL_CAP)
+                        ),
+                        CONF_SEARCH_BUDGET_USD: float(
+                            user_input.get(
+                                CONF_SEARCH_BUDGET_USD,
+                                DEFAULT_SEARCH_BUDGET_USD,
+                            )
+                        ),
+                    }
+                )
 
-        schema = probatio.Schema(
-            {
-                probatio.Required(
-                    CONF_MAX_RESULTS,
-                    default=self.config_entry.options.get(CONF_MAX_RESULTS, DEFAULT_MAX_RESULTS),
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=1,
-                        max=20,
-                        step=1,
-                        mode=NumberSelectorMode.SLIDER,
-                    )
-                ),
-                probatio.Required(
-                    CONF_DEFAULT_FORMATS,
-                    default=self.config_entry.options.get(CONF_DEFAULT_FORMATS, DEFAULT_FORMATS),
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=list(SUPPORTED_SCRAPE_FORMATS),
-                        multiple=True,
-                        mode=SelectSelectorMode.DROPDOWN,
-                        translation_key="scrape_formats",
-                    )
-                ),
-            }
+        suggested = dict(self.config_entry.options)
+        if user_input is not None:
+            suggested.update(user_input)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                OPTIONS_DATA_SCHEMA,
+                suggested,
+            ),
+            errors=errors,
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
 
 
 class WatchedPageSubentryFlow(ConfigSubentryFlow):
-    """Subentry flow for adding or reconfiguring watched-page sensors."""
+    """Add or reconfigure a watched-page sensor subentry."""
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Add a new watched-page sensor subentry."""
+    def _validate_subentry_input(
+        self,
+        user_input: dict[str, Any],
+        *,
+        exclude_subentry_id: str | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None, dict[str, str], str | None]:
+        """Validate watched-page fields and check subentry uniqueness."""
         errors: dict[str, str] = {}
+        name = str(user_input.get(CONF_NAME, "")).strip()
+        raw_url = str(user_input.get(CONF_URL, "")).strip()
+        source_type = str(user_input.get(CONF_SOURCE_TYPE, SOURCE_ADAPTER_FIELD))
+        field_path = str(user_input.get(CONF_FIELD_PATH, "")).strip()
+        scan_minutes = int(
+            user_input.get(
+                CONF_SCAN_INTERVAL_MINUTES,
+                DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
+            )
+        )
+
+        if not name:
+            errors[CONF_NAME] = "empty_name"
+
+        valid_url = _validate_http_url(raw_url)
+        if valid_url is None:
+            errors[CONF_URL] = "invalid_url"
+
+        if not field_path:
+            errors[CONF_FIELD_PATH] = "empty_field_path"
+
+        if errors or valid_url is None:
+            return None, None, errors, None
+
+        sub_unique_id = f"{valid_url}|{source_type}|{field_path}"
         entry = self._get_entry()
+        for existing in entry.subentries.values():
+            if exclude_subentry_id and existing.subentry_id == exclude_subentry_id:
+                continue
+            if existing.unique_id == sub_unique_id:
+                return None, None, errors, "already_configured"
+
+        cleaned_data: dict[str, Any] = {
+            CONF_NAME: name,
+            CONF_URL: valid_url,
+            CONF_SOURCE_TYPE: source_type,
+            CONF_FIELD_PATH: field_path,
+            CONF_SCAN_INTERVAL_MINUTES: max(
+                MIN_WATCHED_SCAN_INTERVAL_MINUTES,
+                min(MAX_WATCHED_SCAN_INTERVAL_MINUTES, scan_minutes),
+            ),
+        }
+        return cleaned_data, sub_unique_id, errors, None
+
+    async def async_step_user(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> SubentryFlowResult:
+        """Create a new watched-page subentry and reload the parent entry."""
+        errors: dict[str, str] = {}
 
         if user_input is not None:
-            cleaned = self._validate_watched_input(user_input, errors)
-            if not errors:
-                unique_id = (
-                    f"{cleaned[CONF_URL]}|{cleaned[CONF_SOURCE_TYPE]}|{cleaned[CONF_FIELD_PATH]}"
-                )
-                for existing in entry.subentries.values():
-                    if existing.unique_id == unique_id:
-                        return self.async_abort(reason="already_configured")
-
+            cleaned_data, sub_unique_id, errors, abort_reason = self._validate_subentry_input(
+                user_input
+            )
+            if abort_reason is not None:
+                return self.async_abort(reason=abort_reason)
+            if cleaned_data is not None and sub_unique_id is not None:
+                entry = self._get_entry()
                 if entry.state is ConfigEntryState.LOADED:
-                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
-
+                    self.hass.loop.call_soon(
+                        self.hass.config_entries.async_schedule_reload,
+                        entry.entry_id,
+                    )
                 return self.async_create_entry(
-                    title=cleaned[CONF_NAME],
-                    data=cleaned,
-                    unique_id=unique_id,
+                    title=cleaned_data[CONF_NAME],
+                    data=cleaned_data,
+                    unique_id=sub_unique_id,
                 )
 
+        schema = (
+            self.add_suggested_values_to_schema(WATCHED_PAGE_DATA_SCHEMA, user_input)
+            if user_input is not None
+            else WATCHED_PAGE_DATA_SCHEMA
+        )
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_watched_page_schema(),
+            data_schema=schema,
             errors=errors,
         )
 
     async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
     ) -> SubentryFlowResult:
-        """Reconfigure an existing watched-page subentry."""
+        """Update an existing watched-page subentry and reload the parent entry."""
         entry = self._get_entry()
         subentry = self._get_reconfigure_subentry()
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            cleaned = self._validate_watched_input(user_input, errors)
-            if not errors:
-                unique_id = (
-                    f"{cleaned[CONF_URL]}|{cleaned[CONF_SOURCE_TYPE]}|{cleaned[CONF_FIELD_PATH]}"
-                )
-                for existing in entry.subentries.values():
-                    if (
-                        existing.subentry_id != subentry.subentry_id
-                        and existing.unique_id == unique_id
-                    ):
-                        return self.async_abort(reason="already_configured")
-
+            cleaned_data, sub_unique_id, errors, abort_reason = self._validate_subentry_input(
+                user_input,
+                exclude_subentry_id=subentry.subentry_id,
+            )
+            if abort_reason is not None:
+                return self.async_abort(reason=abort_reason)
+            if cleaned_data is not None and sub_unique_id is not None:
                 return self.async_update_reload_and_abort(
                     entry,
                     subentry,
-                    title=cleaned[CONF_NAME],
-                    data=cleaned,
-                    unique_id=unique_id,
+                    title=cleaned_data[CONF_NAME],
+                    data=cleaned_data,
+                    unique_id=sub_unique_id,
                 )
+
+        suggested = dict(subentry.data)
+        if CONF_NAME not in suggested:
+            suggested[CONF_NAME] = subentry.title
+        if user_input is not None:
+            suggested.update(user_input)
 
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                _build_watched_page_schema(),
-                subentry.data,
+                WATCHED_PAGE_DATA_SCHEMA,
+                suggested,
             ),
             errors=errors,
         )
-
-    @staticmethod
-    def _validate_watched_input(
-        user_input: Mapping[str, Any],
-        errors: dict[str, str],
-    ) -> dict[str, Any]:
-        """Validate URL, field path, and >= 15 minute interval."""
-        url = str(user_input.get(CONF_URL, "")).strip()
-        field_path = str(user_input.get(CONF_FIELD_PATH, "")).strip()
-        name = str(user_input.get(CONF_NAME, "")).strip()
-        source_type = str(user_input.get(CONF_SOURCE_TYPE, SOURCE_ADAPTER_FIELD))
-        interval = max(
-            MIN_WATCHED_SCAN_INTERVAL_MINUTES,
-            int(
-                user_input.get(
-                    CONF_SCAN_INTERVAL_MINUTES,
-                    DEFAULT_WATCHED_SCAN_INTERVAL_MINUTES,
-                )
-            ),
-        )
-
-        if not _is_valid_http_url(url):
-            errors[CONF_URL] = "invalid_url"
-        if not field_path:
-            errors[CONF_FIELD_PATH] = "invalid_field_path"
-
-        return {
-            CONF_NAME: name or url,
-            CONF_URL: url,
-            CONF_SOURCE_TYPE: source_type,
-            CONF_FIELD_PATH: field_path,
-            CONF_SCAN_INTERVAL_MINUTES: interval,
-        }

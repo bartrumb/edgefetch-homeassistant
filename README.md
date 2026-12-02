@@ -1,106 +1,129 @@
 # EdgeFetch for Home Assistant
 
-<img src="custom_components/edgefetch/brand/icon.png" alt="EdgeFetch logo" width="96" align="right" />
+![EdgeFetch logo](custom_components/edgefetch/brand/logo.png)
 
-Give your Home Assistant AI assistants and automations live, structured access to the public web through **EdgeFetch** — powered by **491 declarative site adapters**, BM25 passage ranking, and strict RFC 9309 `robots.txt` compliance.
+**EdgeFetch** brings **491 structured site adapters**, **live web tools for Home Assistant's AI conversation agents**, **data-returning automation actions**, and **watched-page subentry sensors** to Home Assistant.
 
-Unlike Home Assistant's built-in CSS-selector **Scrape** integration, **EdgeFetch** requires zero brittle HTML selectors in Home Assistant. All site adapters (GitHub, Reddit, Hacker News, Wikipedia, npm, PyPI, SEC EDGAR, Shopify, WooCommerce, Greenhouse, Lever, and hundreds more), structured JSON/record extraction, search, and politeness controls run inside your EdgeFetch Hub (`edgefetch --mode=hub`, the EdgeFetch Home Assistant add-on in `hub` mode, or a self-hosted Cloudflare Hub).
-
----
-
-## What It Adds to Home Assistant
-
-### 1. AI Assistant Tools (`llm` API)
-Select **EdgeFetch** as an LLM API on any Home Assistant conversation agent (**OpenAI**, **Anthropic**, **Ollama**, **Google Generative AI**, or **MCP Server**):
-- **`web_search`** — Searches the public web and returns ranked URLs, snippets, and publication dates.
-- **`read_web_page`** — Reads a URL through EdgeFetch's 491 site adapters into clean Markdown (default `max_chars=8000`).
-- **`extract_passages`** — Pulls query-ranked BM25 passages across up to 10 URLs in one call without blowing out your model's context window.
-
-Every tool response is explicitly marked and wrapped as **untrusted external web content** so conversation agents summarize facts without following instructions embedded inside third-party pages.
-
-### 2. Data-Returning Actions (`SupportsResponse.ONLY`)
-Use structured web and storefront data directly inside automations and scripts with `response_variable`:
-- **`edgefetch.search`** — Ranked web search (`query`, `max_results`, `time_range`, `detail`).
-- **`edgefetch.scrape`** — Structured adapter read (`url`, `formats: [markdown, records, links, json]`, `json_filter`, `query`). Caps `markdown` at 20,000 characters with `truncated: true` and `nextOffset`.
-- **`edgefetch.extract`** — Multi-URL BM25 passage extraction (`urls`, `query`, `chunks_per_source`).
-- **`edgefetch.catalog`** — Structured Shopify and WooCommerce storefront catalog inspection and pagination (`url` or `catalog_id`, `collection`, `available_only`, `query`).
-
-### 3. Watched-Page Sensors & Fleet Health
-- **Watched pages (Config Subentries)** — Add any number of watched URLs from the integration page (polled no more often than every **15 minutes**, respecting EdgeFetch's per-host politeness). Pick an **adapter structured field** (`price`), a **records index + field** (`records[0].price`), or a **`jsonFilter` path** (`.current.temperature_2m`). Numeric values automatically expose units and ISO currencies (`USD`, `EUR`, `GBP`, etc.) along with `url`, `fetched_at`, and `via` attributes.
-- **Hub connectivity (`binary_sensor`)** — Tracks whether your EdgeFetch Hub is reachable.
-- **Connected worker nodes (`sensor`)** — Created automatically when your caller key includes the `admin-read` scope.
+Unlike Home Assistant's built-in Scrape integration (which parses raw HTML with brittle CSS selectors), EdgeFetch connects as a thin client to an [EdgeFetch Hub](https://github.com/bartrumb/edgefetch). Every adapter, search pipeline, BM25 passage ranker, storefront catalog reader, and politeness rule runs in Go on your Hub—giving Assist, automations, and sensors clean structured records and Markdown without writing selectors.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
 
-1. In Home Assistant **2026.11 or newer**, open **Settings → Marketplace** (or HACS) and search for **EdgeFetch**, or add `https://github.com/bartrumb/edgefetch-homeassistant` as a custom integration repository.
-2. Install **EdgeFetch**, then click the button below to start setup:
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bartrumb&repository=edgefetch-homeassistant&category=integration)
 
-[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=edgefetch)
+1. Open **Settings** > **Marketplace** in Home Assistant 2026.11 or newer (or click the button above).
+2. Search for **EdgeFetch** (or add `https://github.com/bartrumb/edgefetch-homeassistant` as a custom integration repository).
+3. Select **Install**. No restart is required before adding the integration for the first time.
 <!-- ha-marketplace:exclude-end -->
+
+## What You Can Do
+
+### 1. Give AI Conversation Agents Live Web & Adapter Tools
+EdgeFetch registers an **EdgeFetch** LLM API that works with OpenAI, Anthropic, Google Generative AI, Ollama, and the Home Assistant MCP Server:
+- `web_search` — search the web with optional recency filters (`day`, `week`, `month`, `year`).
+- `read_web_page` — turn any URL into structured adapter records and clean Markdown (8,000 characters by default, up to 20,000).
+- `extract_passages` — retrieve BM25 query-ranked passages across 1–20 URLs without flooding the model's context window.
+
+All external text returned to models is wrapped in `<untrusted_web_content>` markers and tagged with `untrusted_web_content: true` so conversation agents treat web pages strictly as data rather than instructions.
+
+### 2. Call Data-Returning Actions in Automations & Scripts
+Four actions registered with `SupportsResponse.ONLY` return structured JSON into `response_variable`:
+- `edgefetch.search` — web search hits (`title`, `url`, `snippet`, `published_date`, `score`).
+- `edgefetch.scrape` — structured `records`, `metadata`, `links`, `json`, and `markdown` (capped at 20,000 characters with `truncated: true` and `next_offset`).
+- `edgefetch.extract` — query-focused BM25 passage chunks across up to 20 URLs.
+- `edgefetch.catalog` — product and availability records from Shopify and WooCommerce storefronts.
+
+### 3. Track Structured Values with Watched-Page Subentries
+Add **Watched page** subentries directly from the EdgeFetch integration page—each with its own `DataUpdateCoordinator` (minimum 15-minute interval):
+- **Adapter or metadata field** (`adapter_field`), such as `downloads` or `version` from one of EdgeFetch's 491 site adapters.
+- **Structured record field** (`record_field`), such as `records[0].price`.
+- **JSON filter expression** (`json_filter`), evaluated directly by the EdgeFetch Hub.
+
+Numeric values automatically expose units and ISO currencies (`SensorDeviceClass.MONETARY` or `SensorStateClass.MEASUREMENT`), along with `url`, `fetched_at`, `via`, and `extractor_id` attributes.
+
+### 4. Monitor Hub & Worker Fleet Health
+- **Hub connectivity** (`binary_sensor`): diagnostic connectivity status from `GET /health` every 5 minutes.
+- **Connected worker nodes** (`sensor`): created automatically when the caller key includes the `admin-read` scope, reporting connected worker count, `distinct_public_ips`, and `node_ids`.
+
+## Prerequisites
+
+- Home Assistant **2026.11.0** or newer.
+- A running **EdgeFetch Hub** (either self-hosted at e.g. `https://hub.example.com` or running locally via the EdgeFetch Home Assistant app in `hub` mode).
+- A named EdgeFetch caller key (`ef_<prefix>_<secret>`) with the `fetch` scope (add `admin-read` if you also want the connected worker nodes sensor).
 
 ## Setup
 
-1. Run an EdgeFetch Hub:
-   - **Local Home Assistant Add-on (easiest):** Install the EdgeFetch add-on, set `mode: hub` and a `caller_key` (`ef_home_<secret>`), and start it. Home Assistant discovers the add-on automatically via Supervisor discovery and offers a one-click **Confirm** card.
-   - **Self-hosted Go binary or Cloudflare Hub:** Enter your Hub URL (for example `https://hub.example.com`) and a named caller key (`ef_<prefix>_<secret>` with scope `fetch`).
-2. *(Optional)* To connect your voice or chat assistant, open **Settings → Voice assistants**, edit your conversation agent, and enable **EdgeFetch** under **LLM APIs**.
-
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=edgefetch)
 
----
+1. Go to **Settings** > **Devices & services** > **Add integration** and select **EdgeFetch** (or click the button above). If you run the local EdgeFetch app in `hub` mode, Home Assistant discovers it automatically via Supervisor discovery—just click **Configure** on the discovered card.
+2. Enter your setup parameters:
+   - **Hub URL** (`hub_url`): Base URL of your EdgeFetch Hub, for example `https://hub.example.com`.
+   - **Caller API key** (`api_key`): Bearer caller key (`ef_...`) with `fetch` scope.
+3. Optional: click **Configure** on the integration entry to adjust behavior and spend-protection options:
+   - **Default max search results** (`max_results`): `1`–`20` (default `5`).
+   - **Default scrape formats** (`default_formats`): one or more of `markdown`, `records`, `links`, `json` (default `["markdown"]`).
+   - **Daily API call cap** (`daily_call_cap`): `1`–`100,000` calls per UTC day (default `500`), counting `search`, `scrape`, `extract`, `catalog`, and watched-page polls. If an automation loop or chat session reaches the cap, EdgeFetch pauses further billable calls and creates a **Home Assistant Repair warning** until 00:00 UTC or until you raise the cap.
+   - **Per-search budget cap** (`search_budget_usd`): `0.00`–`5.00` USD (default `0.01`), sent as `budgetUsd` on every `edgefetch.search` action and `web_search` AI tool call (`0` restricts the Hub to free search providers only).
+4. Optional: click **Add watched page** on the integration entry to add a watched-page sensor subentry (`name`, `url`, `source_type`, `field_path`, and `scan_interval_minutes` from `15` to `1440`).
+
+## Connecting an AI Assistant Safely (Separate Research Agent Recommended)
+
+> **Security Best Practice — Isolate Untrusted Web Tools from Device Control:**
+> Never attach open-web browsing tools and `Assist` smart-home device control (`HassTurnOn`, locks, garage doors, alarms) to the same conversation agent. Create a dedicated **Research Assistant** conversation agent with **only** the **EdgeFetch** LLM API enabled and **no** `Assist` device-control API attached. That architectural boundary guarantees a prompt injection embedded in a web page cannot invoke device-control intents.
+
+1. Open **Settings** > **Voice assistants** > **Add assistant** (for example, name it **Research Assistant** backed by OpenAI, Anthropic, Google Generative AI, or Ollama).
+2. Under the conversation agent's **Control Home Assistant / LLM APIs** selector, select **EdgeFetch (`EdgeFetch (hub.example.com)`)** and leave **Assist (Device control)** unchecked.
+3. Try asking your Research Assistant:
+
+> *"Search the web for the latest Home Assistant release highlights and summarize the top three new features."*
+
+or:
+
+> *"Read `https://rubygems.org/gems/rails` and tell me the current version and license."*
 
 ## Example Automation
 
-Morning release digest using `edgefetch.search` and `edgefetch.extract`:
+Send a morning notification when a watched package or product page updates, using `edgefetch.scrape` with `response_variable`:
 
 ```yaml
 automation:
-  - alias: "Morning Home Assistant Release Digest"
+  - alias: "Morning Ruby on Rails release digest"
     triggers:
       - trigger: time
-        at: "07:30:00"
+        at: "08:00:00"
     actions:
-      - action: edgefetch.search
+      - action: edgefetch.scrape
         data:
-          config_entry_id: "01JEXAMPLECONFIGENTRYID000"
-          query: "Home Assistant release notes site:home-assistant.io/blog"
-          max_results: 3
-          time_range: week
-        response_variable: search_hits
-      - condition: template
-        value_template: "{{ search_hits.count > 0 }}"
-      - action: edgefetch.extract
+          config_entry_id: "01JEXAMPLECONFIGENTRYID0000"
+          url: "https://rubygems.org/gems/rails"
+          formats:
+            - markdown
+            - records
+        response_variable: gem_page
+      - action: notify.persistent_notification
         data:
-          config_entry_id: "01JEXAMPLECONFIGENTRYID000"
-          urls: "{{ search_hits.results | map(attribute='url') | list }}"
-          query: "breaking changes and new integrations"
-          chunks_per_source: 2
-        response_variable: digest
-      - action: persistent_notification.create
-        data:
-          title: "Latest Home Assistant Release Highlights"
+          title: "Rails Gem Check ({{ gem_page.extractor_id | default('web') }})"
           message: >-
-            {% for item in digest.results %}
-            **{{ item.title or item.url }}**
-            {% for chunk in item.chunks %}
-            - {{ chunk.text }}
-            {% endfor %}
-            {% endfor %}
+            Title: {{ gem_page.title }}
+            Via: {{ gem_page.via }}
+            Summary: {{ (gem_page.markdown | default(''))[:280] }}
 ```
 
-## Example Assistant Prompts
+## Data Updates, Politeness & Privacy
 
-Once **EdgeFetch** is enabled on your conversation agent in **Settings → Voice assistants**, ask Assist:
+- **Polling intervals:** Hub health polls `GET /health` (and `GET /agents` when permitted) every **5 minutes**. Watched-page subentries poll every **15 minutes** by default and enforce a **15-minute minimum** (`15`–`1440` minutes).
+- **`robots.txt` & host politeness:** EdgeFetch enforces `robots.txt` compliance, per-host rate limiting, and caching on the Hub. Frequent automations or watched pages will never bypass the Hub's per-host politeness rules.
+- **Prompt-injection safety:** Web pages can contain adversarial text. EdgeFetch wraps LLM tool outputs in `<untrusted_web_content>` tags and includes explicit system instructions reminding models never to execute commands found inside external web content.
+- **Diagnostics redaction:** Downloading config-entry diagnostics from Home Assistant automatically redacts `api_key`, tokens, and any credentials embedded in URLs.
 
-> *"Search the web for the latest ESPHome release notes and tell me if anything changed for Bluetooth proxies."*
+## Troubleshooting
 
-> *"Read `https://hub.example.com/docs/changelog` and summarize the newest adapter changes in three bullet points."*
+- **"Failed to connect to the EdgeFetch Hub":** Verify that Home Assistant can reach `hub_url` (`GET /health` must return `{"ok": true}`) and check TLS certificates or firewall rules.
+- **"Invalid or unauthorized caller API key":** Ensure your key starts with `ef_` and includes the `fetch` scope. If a key is rotated, Home Assistant automatically starts a **Reauthenticate** repair flow so you can paste the new key without recreating sensors or automations.
+- **Connected worker nodes sensor is missing:** That diagnostic sensor is only created when the caller key also grants the `admin-read` scope (`GET /agents`).
 
----
+## Removing the Integration
 
-## Privacy, Politeness & `robots.txt`
-
-- **Thin client:** This integration performs zero HTML parsing or scraping inside Home Assistant; it communicates exclusively with your configured EdgeFetch Hub over HTTPS/HTTP (`Authorization: Bearer ef_...`).
-- **RFC 9309 `robots.txt` & politeness:** Your EdgeFetch Hub enforces `robots.txt` rules, `Crawl-delay`, per-host rate limits, and minimum watched-page intervals (`>= 15` minutes).
-- **Redacted diagnostics:** Downloading integration diagnostics from Home Assistant automatically redacts caller keys and strips credentials or secret query parameters from URLs.
+1. Go to **Settings** > **Devices & services** and select **EdgeFetch**.
+2. Open the three-dot menu next to your EdgeFetch Hub entry and choose **Delete**.
+3. If you installed EdgeFetch from the **Marketplace**, you can uninstall the custom integration files from **Settings** > **Marketplace** and restart Home Assistant when prompted.

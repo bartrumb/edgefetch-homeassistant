@@ -1,4 +1,4 @@
-"""Connectivity binary sensor for the EdgeFetch Hub."""
+"""Binary sensor platform for EdgeFetch Hub connectivity."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from . import EdgeFetchConfigEntry
 from .coordinator import EdgeFetchHubCoordinator
 from .entity import EdgeFetchHubEntity
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -25,7 +27,7 @@ async def async_setup_entry(
 
 
 class EdgeFetchHubConnectivitySensor(EdgeFetchHubEntity, BinarySensorEntity):
-    """Binary sensor reporting whether the EdgeFetch Hub is reachable."""
+    """Diagnostic connectivity binary sensor for an EdgeFetch Hub."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -36,10 +38,10 @@ class EdgeFetchHubConnectivitySensor(EdgeFetchHubEntity, BinarySensorEntity):
         entry: EdgeFetchConfigEntry,
         coordinator: EdgeFetchHubCoordinator,
     ) -> None:
-        """Initialize the Hub connectivity binary sensor."""
+        """Initialize the connectivity binary sensor."""
         super().__init__(entry, coordinator, "hub_connectivity")
 
     @property
     def is_on(self) -> bool:
-        """Return True when `GET /health` reports `ok: true`."""
-        return self.coordinator.data.connected
+        """Return True when `/health` reports `ok: true`."""
+        return bool(self.coordinator.data and self.coordinator.data.connected)

@@ -1,8 +1,8 @@
-"""Actions (services) for the EdgeFetch integration."""
+"""Data-returning actions for the EdgeFetch integration."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import probatio
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID
@@ -17,23 +17,22 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
 from edgefetch import (
-    CatalogResult,
     EdgeFetchAuthError,
-    EdgeFetchConnectionError,
     EdgeFetchError,
     EdgeFetchRateLimitError,
-    ExtractResult,
-    ScrapeResult,
-    SearchResult,
 )
 
 from .const import (
     ACTION_MARKDOWN_MAX_CHARS,
     CONF_DEFAULT_FORMATS,
     CONF_MAX_RESULTS,
+    CONF_SEARCH_BUDGET_USD,
     DEFAULT_FORMATS,
     DEFAULT_MAX_RESULTS,
+    DEFAULT_SEARCH_BUDGET_USD,
     DOMAIN,
+    MAX_SEARCH_BUDGET_USD,
+    MIN_SEARCH_BUDGET_USD,
     SERVICE_CATALOG,
     SERVICE_EXTRACT,
     SERVICE_SCRAPE,
@@ -44,16 +43,23 @@ from .const import (
 if TYPE_CHECKING:
     from . import EdgeFetchConfigEntry
 
+CATALOG_RECORD_CAP = 250
+
 SEARCH_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required("query"): cv.string,
+        probatio.Required("query"): probatio.All(cv.string, probatio.Length(min=1)),
         probatio.Optional("max_results"): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=1, max=20)
+            probatio.Coerce(int),
+            probatio.Range(min=1, max=20),
         ),
         probatio.Optional("time_range"): probatio.In(["day", "week", "month", "year"]),
         probatio.Optional("detail", default="standard"): probatio.In(
             ["compact", "standard", "full"]
+        ),
+        probatio.Optional("budget_usd"): probatio.All(
+            probatio.Coerce(float),
+            probatio.Range(min=MIN_SEARCH_BUDGET_USD, max=MAX_SEARCH_BUDGET_USD),
         ),
     }
 )
@@ -61,10 +67,11 @@ SEARCH_SCHEMA = probatio.Schema(
 SCRAPE_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Required("url"): cv.url,
+        probatio.Required("url"): probatio.All(cv.string, probatio.Length(min=1)),
         probatio.Optional("formats"): probatio.All(
             cv.ensure_list,
-            [probatio.In(list(SUPPORTED_SCRAPE_FORMATS))],
+            [probatio.In(SUPPORTED_SCRAPE_FORMATS)],
+            probatio.Length(min=1),
         ),
         probatio.Optional("json_filter"): cv.string,
         probatio.Optional("query"): cv.string,
@@ -76,12 +83,13 @@ EXTRACT_SCHEMA = probatio.Schema(
         probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
         probatio.Required("urls"): probatio.All(
             cv.ensure_list,
+            [probatio.All(cv.string, probatio.Length(min=1))],
             probatio.Length(min=1, max=20),
-            [cv.url],
         ),
         probatio.Optional("query"): cv.string,
         probatio.Optional("chunks_per_source"): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=1, max=10)
+            probatio.Coerce(int),
+            probatio.Range(min=1, max=10),
         ),
     }
 )
@@ -89,18 +97,21 @@ EXTRACT_SCHEMA = probatio.Schema(
 CATALOG_SCHEMA = probatio.Schema(
     {
         probatio.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
-        probatio.Optional("url"): cv.url,
-        probatio.Optional("catalog_id"): cv.string,
-        probatio.Optional("platform", default="auto"): probatio.In(
-            ["auto", "shopify", "woocommerce"]
-        ),
+        probatio.Required("url"): probatio.All(cv.string, probatio.Length(min=1)),
+        probatio.Optional("platform"): probatio.In(["auto", "shopify", "woocommerce"]),
         probatio.Optional("collection"): cv.string,
-        probatio.Optional("fields", default="lean"): probatio.In(["full", "lean"]),
-        probatio.Optional("limit", default=25): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=1, max=100)
+        probatio.Optional("fields"): probatio.In(["full", "lean"]),
+        probatio.Optional("max_pages"): probatio.All(
+            probatio.Coerce(int),
+            probatio.Range(min=1, max=50),
         ),
-        probatio.Optional("offset", default=0): probatio.All(
-            probatio.Coerce(int), probatio.Range(min=0, max=100_000)
+        probatio.Optional("limit"): probatio.All(
+            probatio.Coerce(int),
+            probatio.Range(min=1, max=250),
+        ),
+        probatio.Optional("offset"): probatio.All(
+            probatio.Coerce(int),
+            probatio.Range(min=0),
         ),
         probatio.Optional("available_only"): cv.boolean,
         probatio.Optional("query"): cv.string,
@@ -108,158 +119,37 @@ CATALOG_SCHEMA = probatio.Schema(
 )
 
 
-def _raise_ha_error(err: Exception) -> None:
-    """Translate EdgeFetch client exceptions into Home Assistant exceptions."""
-    if isinstance(err, EdgeFetchError) and err.status in {400, 422}:
+def _raise_action_error(err: EdgeFetchError) -> NoReturn:
+    """Translate an EdgeFetchError into a Home Assistant action exception."""
+    if err.code in {"invalid_url", "invalid_hub_url", "bad_request"} or err.status in {
+        400,
+        422,
+    }:
         raise ServiceValidationError(
-            str(err),
             translation_domain=DOMAIN,
-            translation_key="invalid_request",
-            translation_placeholders={"reason": str(err)},
+            translation_key="invalid_action_input",
+            translation_placeholders={"error": str(err)},
         ) from err
+
+    if isinstance(err, EdgeFetchAuthError):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="action_auth_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
+
     if isinstance(err, EdgeFetchRateLimitError):
         raise HomeAssistantError(
-            str(err),
             translation_domain=DOMAIN,
-            translation_key="rate_limited",
-            translation_placeholders={"reason": str(err)},
+            translation_key="action_rate_limited",
+            translation_placeholders={"error": str(err)},
         ) from err
-    if isinstance(err, (EdgeFetchAuthError, EdgeFetchConnectionError, EdgeFetchError)):
-        raise HomeAssistantError(
-            str(err),
-            translation_domain=DOMAIN,
-            translation_key="hub_request_failed",
-            translation_placeholders={"reason": str(err)},
-        ) from err
-    raise HomeAssistantError(str(err)) from err
 
-
-def _format_search_response(res: SearchResult) -> dict[str, Any]:
-    """Trim SearchResult to automation-friendly JSON."""
-    items: list[dict[str, Any]] = []
-    for hit in res.results:
-        entry: dict[str, Any] = {
-            "title": hit.title,
-            "url": hit.url,
-            "snippet": hit.snippet[:1_000],
-        }
-        if hit.published_date:
-            entry["published_date"] = hit.published_date
-        if hit.score is not None:
-            entry["score"] = hit.score
-        if hit.markdown:
-            entry["markdown"] = hit.markdown[:4_000]
-        items.append(entry)
-
-    out: dict[str, Any] = {
-        "query": res.query,
-        "count": len(items),
-        "results": items,
-        "cached": res.cached,
-    }
-    if res.provider:
-        out["provider"] = res.provider
-    return out
-
-
-def _format_scrape_response(res: ScrapeResult) -> dict[str, Any]:
-    """Trim ScrapeResult and cap Markdown at 20,000 characters."""
-    truncated = res.truncated
-    next_offset = res.next_offset
-    markdown = res.markdown
-
-    if markdown is not None and len(markdown) > ACTION_MARKDOWN_MAX_CHARS:
-        markdown = markdown[:ACTION_MARKDOWN_MAX_CHARS]
-        truncated = True
-        if next_offset is None:
-            next_offset = ACTION_MARKDOWN_MAX_CHARS
-
-    out: dict[str, Any] = {
-        "url": res.url,
-        "final_url": res.final_url,
-        "status": res.status,
-        "cached": res.cached,
-        "rendered": res.rendered,
-        "truncated": truncated,
-    }
-    if res.title:
-        out["title"] = res.title
-    if res.description:
-        out["description"] = res.description
-    if res.via:
-        out["via"] = res.via
-    if res.extractor_id:
-        out["extractor_id"] = res.extractor_id
-    if markdown is not None:
-        out["markdown"] = markdown
-    if res.records:
-        out["records"] = res.records[:100]
-    if res.links:
-        out["links"] = res.links[:200]
-    if res.json_data is not None:
-        out["json"] = res.json_data
-    if res.metadata:
-        out["metadata"] = res.metadata
-    if next_offset is not None:
-        out["nextOffset"] = next_offset
-    if res.artifact_id:
-        out["artifactId"] = res.artifact_id
-    return out
-
-
-def _format_extract_response(res: ExtractResult) -> dict[str, Any]:
-    """Trim ExtractResult passages to compact JSON."""
-    items: list[dict[str, Any]] = []
-    for item in res.results:
-        chunks = [
-            {
-                "ordinal": ch.ordinal,
-                "heading": ch.heading,
-                "text": ch.text[:4_000],
-                "score": ch.score,
-            }
-            for ch in item.chunks
-        ]
-        entry: dict[str, Any] = {
-            "url": item.url,
-            "status": item.status,
-            "cached": item.cached,
-            "no_relevant_match": item.no_relevant_match,
-            "chunks": chunks,
-        }
-        if item.title:
-            entry["title"] = item.title
-        if item.extractor_id:
-            entry["extractor_id"] = item.extractor_id
-        if item.score is not None:
-            entry["score"] = item.score
-        items.append(entry)
-
-    out: dict[str, Any] = {
-        "query": res.query,
-        "results": items,
-        "failed_results": res.failed_results,
-    }
-    if res.via:
-        out["via"] = res.via
-    return out
-
-
-def _format_catalog_response(res: CatalogResult) -> dict[str, Any]:
-    """Trim CatalogResult to bounded JSON."""
-    out: dict[str, Any] = {
-        "catalog_id": res.catalog_id,
-        "status": res.status,
-        "platform": res.platform,
-        "origin": res.origin,
-        "products": res.products,
-        "variants": res.variants,
-        "has_more": res.has_more,
-        "records": res.records[:100],
-    }
-    if res.diff is not None:
-        out["diff"] = res.diff
-    return out
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="action_failed",
+        translation_placeholders={"error": str(err)},
+    ) from err
 
 
 @callback
@@ -269,84 +159,213 @@ def async_setup_services(hass: HomeAssistant) -> None:
         return
 
     async def async_handle_search(call: ServiceCall) -> ServiceResponse:
+        """Execute `edgefetch.search` and return trimmed search results."""
         entry: EdgeFetchConfigEntry = service.async_get_config_entry(
-            hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+            hass,
+            DOMAIN,
+            call.data[ATTR_CONFIG_ENTRY_ID],
         )
-        max_results: int = int(
-            call.data.get("max_results") or entry.options.get(CONF_MAX_RESULTS, DEFAULT_MAX_RESULTS)
+        entry.runtime_data.call_tracker.consume_or_raise()
+
+        max_results = int(
+            call.data.get(
+                "max_results",
+                entry.options.get(CONF_MAX_RESULTS, DEFAULT_MAX_RESULTS),
+            )
         )
+        entry_budget = float(entry.options.get(CONF_SEARCH_BUDGET_USD, DEFAULT_SEARCH_BUDGET_USD))
+        raw_call_budget = call.data.get("budget_usd")
+        effective_budget = (
+            min(float(raw_call_budget), entry_budget)
+            if raw_call_budget is not None
+            else entry_budget
+        )
+
         try:
-            res = await entry.runtime_data.client.search(
+            result = await entry.runtime_data.client.search(
                 query=call.data["query"],
                 max_results=max_results,
                 time_range=call.data.get("time_range"),
                 detail=call.data.get("detail", "standard"),
+                budget_usd=effective_budget,
             )
-        except Exception as err:
-            _raise_ha_error(err)
-            raise
-        return _format_search_response(res)
+        except EdgeFetchError as err:
+            _raise_action_error(err)
+
+        items: list[dict[str, Any]] = []
+        for hit in result.results:
+            item: dict[str, Any] = {
+                "title": hit.title,
+                "url": hit.url,
+                "snippet": hit.snippet,
+            }
+            if hit.description is not None:
+                item["description"] = hit.description
+            if hit.score is not None:
+                item["score"] = hit.score
+            if hit.published_date is not None:
+                item["published_date"] = hit.published_date
+            if hit.markdown is not None:
+                item["markdown"] = hit.markdown[:ACTION_MARKDOWN_MAX_CHARS]
+            items.append(item)
+
+        return {
+            "ok": result.ok,
+            "query": result.query,
+            "provider": result.provider,
+            "cached": result.cached,
+            "results": items,
+        }
 
     async def async_handle_scrape(call: ServiceCall) -> ServiceResponse:
+        """Execute `edgefetch.scrape` with 20k-character Markdown safety cap."""
         entry: EdgeFetchConfigEntry = service.async_get_config_entry(
-            hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+            hass,
+            DOMAIN,
+            call.data[ATTR_CONFIG_ENTRY_ID],
         )
+        entry.runtime_data.call_tracker.consume_or_raise()
+
         formats: list[str] = list(
-            call.data.get("formats") or entry.options.get(CONF_DEFAULT_FORMATS, DEFAULT_FORMATS)
+            call.data.get(
+                "formats",
+                entry.options.get(CONF_DEFAULT_FORMATS, DEFAULT_FORMATS),
+            )
         )
         try:
-            res = await entry.runtime_data.client.scrape(
+            result = await entry.runtime_data.client.scrape(
                 url=call.data["url"],
                 formats=formats,
                 json_filter=call.data.get("json_filter"),
                 query=call.data.get("query"),
             )
-        except Exception as err:
-            _raise_ha_error(err)
-            raise
-        return _format_scrape_response(res)
+        except EdgeFetchError as err:
+            _raise_action_error(err)
+
+        markdown = result.markdown
+        truncated = result.truncated
+        next_offset = result.next_offset
+
+        if markdown is not None and len(markdown) > ACTION_MARKDOWN_MAX_CHARS:
+            markdown = markdown[:ACTION_MARKDOWN_MAX_CHARS]
+            truncated = True
+            if next_offset is None:
+                next_offset = ACTION_MARKDOWN_MAX_CHARS
+
+        response: dict[str, Any] = {
+            "ok": result.ok,
+            "url": result.url,
+            "final_url": result.final_url,
+            "status": result.status,
+            "via": result.via,
+            "cached": result.cached,
+            "rendered": result.rendered,
+            "extractor_id": result.extractor_id,
+            "title": result.title,
+            "description": result.description,
+            "markdown": markdown,
+            "records": result.records,
+            "links": result.links,
+            "json": result.json_data,
+            "metadata": result.metadata,
+            "truncated": truncated,
+        }
+        if next_offset is not None:
+            response["next_offset"] = next_offset
+        return response
 
     async def async_handle_extract(call: ServiceCall) -> ServiceResponse:
+        """Execute `edgefetch.extract` to retrieve BM25-ranked passages."""
         entry: EdgeFetchConfigEntry = service.async_get_config_entry(
-            hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+            hass,
+            DOMAIN,
+            call.data[ATTR_CONFIG_ENTRY_ID],
         )
+        entry.runtime_data.call_tracker.consume_or_raise()
+
         try:
-            res = await entry.runtime_data.client.extract(
+            result = await entry.runtime_data.client.extract(
                 urls=call.data["urls"],
                 query=call.data.get("query"),
                 chunks_per_source=call.data.get("chunks_per_source"),
             )
-        except Exception as err:
-            _raise_ha_error(err)
-            raise
-        return _format_extract_response(res)
+        except EdgeFetchError as err:
+            _raise_action_error(err)
+
+        items: list[dict[str, Any]] = []
+        for entry_item in result.results:
+            chunks = [
+                {
+                    "ordinal": chunk.ordinal,
+                    "heading": chunk.heading,
+                    "score": chunk.score,
+                    "text": chunk.text[:ACTION_MARKDOWN_MAX_CHARS],
+                }
+                for chunk in entry_item.chunks
+            ]
+            items.append(
+                {
+                    "url": entry_item.url,
+                    "final_url": entry_item.final_url,
+                    "status": entry_item.status,
+                    "title": entry_item.title,
+                    "extractor_id": entry_item.extractor_id,
+                    "cached": entry_item.cached,
+                    "no_relevant_match": entry_item.no_relevant_match,
+                    "score": entry_item.score,
+                    "chunks": chunks,
+                }
+            )
+
+        return {
+            "ok": result.ok,
+            "query": result.query,
+            "via": result.via,
+            "results": items,
+            "failed_results": result.failed_results,
+        }
 
     async def async_handle_catalog(call: ServiceCall) -> ServiceResponse:
+        """Execute `edgefetch.catalog` for Shopify and WooCommerce storefronts."""
         entry: EdgeFetchConfigEntry = service.async_get_config_entry(
-            hass, DOMAIN, call.data[ATTR_CONFIG_ENTRY_ID]
+            hass,
+            DOMAIN,
+            call.data[ATTR_CONFIG_ENTRY_ID],
         )
-        if not call.data.get("url") and not call.data.get("catalog_id"):
-            raise ServiceValidationError(
-                "Either url or catalog_id is required for edgefetch.catalog",
-                translation_domain=DOMAIN,
-                translation_key="catalog_missing_target",
-            )
+        entry.runtime_data.call_tracker.consume_or_raise()
+
         try:
-            res = await entry.runtime_data.client.catalog(
-                url=call.data.get("url"),
-                catalog_id=call.data.get("catalog_id"),
+            result = await entry.runtime_data.client.catalog(
+                url=call.data["url"],
                 platform=call.data.get("platform"),
                 collection=call.data.get("collection"),
                 fields=call.data.get("fields"),
+                max_pages=call.data.get("max_pages"),
                 limit=call.data.get("limit"),
                 offset=call.data.get("offset"),
                 available_only=call.data.get("available_only"),
                 query=call.data.get("query"),
             )
-        except Exception as err:
-            _raise_ha_error(err)
-            raise
-        return _format_catalog_response(res)
+        except EdgeFetchError as err:
+            _raise_action_error(err)
+
+        records = result.records[:CATALOG_RECORD_CAP]
+        truncated = len(result.records) > CATALOG_RECORD_CAP
+        response: dict[str, Any] = {
+            "ok": result.ok,
+            "catalog_id": result.catalog_id,
+            "status": result.status,
+            "platform": result.platform,
+            "origin": result.origin,
+            "products": result.products,
+            "variants": result.variants,
+            "has_more": result.has_more or truncated,
+            "truncated": truncated,
+            "records": records,
+        }
+        if result.diff is not None:
+            response["diff"] = result.diff
+        return response
 
     hass.services.async_register(
         DOMAIN,
