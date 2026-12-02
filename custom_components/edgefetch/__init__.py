@@ -109,7 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) ->
         _LOGGER.debug("Skipping admin-read node sensor probe due to error: %s", err)
 
     call_tracker = DailyCallBudgetTracker(hass, entry)
-    call_tracker.clear_issue_if_under_cap()
+    await call_tracker.async_load()
 
     hub_coordinator = EdgeFetchHubCoordinator(
         hass,

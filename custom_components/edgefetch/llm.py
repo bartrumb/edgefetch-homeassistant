@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -39,11 +41,20 @@ API_PROMPT = (
 )
 
 
+_UNTRUSTED_TAG_RE = re.compile(r"<\s*/?\s*untrusted_web_content\b[^>]*>", re.IGNORECASE)
+
+
+def _neutralize_untrusted_tags(text: str) -> str:
+    """Neutralize any embedded `<untrusted_web_content>` or `</untrusted_web_content>` tags."""
+    return _UNTRUSTED_TAG_RE.sub("[untrusted_tag_stripped]", text)
+
+
 def _wrap_untrusted(text: str | None) -> str | None:
-    """Wrap external web text in explicit untrusted-content delimiters."""
+    """Wrap external web text in explicit untrusted-content delimiters with breakout protection."""
     if text is None:
         return None
-    return f"<untrusted_web_content>\n{text}\n</untrusted_web_content>"
+    safe_inner = _neutralize_untrusted_tags(text)
+    return f"<untrusted_web_content>\n{safe_inner}\n</untrusted_web_content>"
 
 
 class _EdgeFetchBaseTool(llm.Tool):
@@ -113,8 +124,8 @@ class EdgeFetchWebSearchTool(_EdgeFetchBaseTool):
 
         hits: list[dict[str, Any]] = [
             {
-                "title": hit.title,
-                "url": hit.url,
+                "title": _wrap_untrusted(hit.title),
+                "url": _neutralize_untrusted_tags(hit.url),
                 "snippet": _wrap_untrusted(hit.snippet),
                 "published_date": hit.published_date,
             }
@@ -187,14 +198,15 @@ class EdgeFetchReadWebPageTool(_EdgeFetchBaseTool):
         data: dict[str, Any] = {
             "untrusted_web_content": True,
             "security_notice": UNTRUSTED_NOTICE,
-            "url": res.final_url or res.url,
-            "title": res.title,
+            "url": _neutralize_untrusted_tags(res.final_url or res.url),
+            "title": _wrap_untrusted(res.title),
             "extractor_id": res.extractor_id,
             "truncated": truncated,
             "content": _wrap_untrusted(markdown),
         }
         if res.records:
-            data["records"] = res.records[:10]
+            serialized_records = json.dumps(res.records[:10], ensure_ascii=False)[:max_chars]
+            data["records"] = _wrap_untrusted(serialized_records)
         if res.next_offset is not None:
             data["next_offset"] = res.next_offset
         return llm.ToolResult(data=data)
@@ -228,10 +240,9 @@ class EdgeFetchExtractPassagesTool(_EdgeFetchBaseTool):
         llm_context: llm.LLMContext,
     ) -> llm.ToolResult:
         """Run `POST /v1/extract` with spend protection and wrap passage text."""
-        self._entry.runtime_data.call_tracker.consume_or_raise()
-
         args = tool_input.tool_args
         urls = [str(u) for u in args["urls"]]
+        self._entry.runtime_data.call_tracker.consume_or_raise(units=max(1, len(urls)))
         query = str(args["query"])
 
         try:
@@ -246,13 +257,13 @@ class EdgeFetchExtractPassagesTool(_EdgeFetchBaseTool):
         for item in res.results:
             items.append(
                 {
-                    "url": item.final_url or item.url,
-                    "title": item.title,
+                    "url": _neutralize_untrusted_tags(item.final_url or item.url),
+                    "title": _wrap_untrusted(item.title),
                     "extractor_id": item.extractor_id,
                     "no_relevant_match": item.no_relevant_match,
                     "passages": [
                         {
-                            "heading": chunk.heading,
+                            "heading": _wrap_untrusted(chunk.heading) if chunk.heading else None,
                             "score": chunk.score,
                             "text": _wrap_untrusted(chunk.text[:LLM_READ_PAGE_DEFAULT_MAX_CHARS]),
                         }
@@ -261,13 +272,17 @@ class EdgeFetchExtractPassagesTool(_EdgeFetchBaseTool):
                 }
             )
 
+        safe_failed = [
+            {k: _neutralize_untrusted_tags(str(v)) for k, v in fr.items()}
+            for fr in res.failed_results[:20]
+        ]
         return llm.ToolResult(
             data={
                 "untrusted_web_content": True,
                 "security_notice": UNTRUSTED_NOTICE,
                 "query": res.query,
                 "results": items,
-                "failed_results": res.failed_results,
+                "failed_results": safe_failed,
             }
         )
 
