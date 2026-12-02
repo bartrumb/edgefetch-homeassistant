@@ -23,13 +23,18 @@ jobs:
       - name: Install dependencies
         run: |
           uv venv --python 3.14
-          uv pip install pytest-homeassistant-custom-component ruff edgefetch==0.1.0
+          uv pip install pytest pytest-cov pytest-homeassistant-custom-component ruff
+          EDGEFETCH_REQ="$(python3 -c 'import json; print(json.load(open("custom_components/edgefetch/manifest.json"))["requirements"][0])')"
+          if ! uv pip install "$EDGEFETCH_REQ"; then
+            echo "${EDGEFETCH_REQ} not yet available on PyPI; falling back to bartrumb/edgefetch-python@main"
+            uv pip install "edgefetch @ git+https://github.com/bartrumb/edgefetch-python.git@main"
+          fi
 
       - name: Run Ruff lint & format check
         run: |
-          uv run ruff check .
-          uv run ruff format --check .
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check .
 
       - name: Run pytest with coverage
         run: |
-          uv run pytest --cov=custom_components.edgefetch --cov-report=term-missing
+          uv run --no-sync pytest --cov=custom_components.edgefetch --cov-report=term-missing

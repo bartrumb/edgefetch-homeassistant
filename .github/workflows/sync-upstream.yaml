@@ -1,0 +1,134 @@
+name: Sync Upstream EdgeFetch & Client
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [edgefetch-updated, edgefetch-python-released]
+  schedule:
+    - cron: "30 6 * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: Checkout repository
+        uses: "actions/checkout@v4"
+        with:
+          persist-credentials: true
+
+      - name: Set up Python 3.13
+        uses: "astral-sh/setup-uv@v5"
+        with:
+          python-version: "3.13"
+
+      - name: Check upstream contracts and latest PyPI client release
+        id: sync_check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          output=$(python3 scripts/sync_upstream.py --apply --check-pypi --json-out /tmp/sync-result.json 2>&1)
+          rc=$?
+          set -e
+          echo "$output"
+          pypi_ver=$(python3 -c 'import json; print(json.load(open("/tmp/sync-result.json")).get("pypi_version") or "")')
+          pinned_ver=$(python3 -c 'import json; print(json.load(open("/tmp/sync-result.json")).get("pinned_edgefetch_version") or "")')
+          adapter_count=$(python3 -c 'import json; print(json.load(open("/tmp/sync-result.json")).get("adapter_count") or "")')
+          openapi_ver=$(python3 -c 'import json; print(json.load(open("/tmp/sync-result.json")).get("openapi_version") or "")')
+          {
+            echo "rc=$rc"
+            echo "pypi_ver=$pypi_ver"
+            echo "pinned_ver=$pinned_ver"
+            echo "adapter_count=$adapter_count"
+            echo "openapi_ver=$openapi_ver"
+            echo "report<<EOF_HA_SYNC"
+            echo "$output"
+            echo "EOF_HA_SYNC"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update PR when edgefetch PyPI version bumped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NEW_VER: ${{ steps.sync_check.outputs.pinned_ver }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet custom_components/edgefetch/manifest.json pyproject.toml; then
+            echo "No manifest.json / pyproject.toml client bump needed."
+            exit 0
+          fi
+
+          BRANCH="chore/bump-edgefetch-client"
+          PR_TITLE="chore(deps): bump edgefetch client"
+          PR_BODY="Automated upstream sync detected \`edgefetch==${NEW_VER}\` published on PyPI and updated \`custom_components/edgefetch/manifest.json\` and \`pyproject.toml\`."
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add custom_components/edgefetch/manifest.json pyproject.toml
+          git commit -s -m "${PR_TITLE} to ${NEW_VER}"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          existing_pr=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty' || true)
+          if [ -n "$existing_pr" ]; then
+            gh pr edit "$existing_pr" --repo "$REPO" --title "$PR_TITLE" --body "$PR_BODY"
+            echo "Updated open PR #${existing_pr} for edgefetch==${NEW_VER}."
+          else
+            gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY"
+          fi
+
+      - name: Report sync summary or open drift issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RC: ${{ steps.sync_check.outputs.rc }}
+          REPORT: ${{ steps.sync_check.outputs.report }}
+          OPENAPI_VER: ${{ steps.sync_check.outputs.openapi_ver }}
+          ADAPTER_COUNT: ${{ steps.sync_check.outputs.adapter_count }}
+          PINNED_VER: ${{ steps.sync_check.outputs.pinned_ver }}
+          PYPI_VER: ${{ steps.sync_check.outputs.pypi_ver }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="[Sync] Upstream EdgeFetch OpenAPI enum drift detected"
+          existing_issue=$(gh issue list --repo "$REPO" --state open --search "\"$ISSUE_TITLE\" in:title" --json number,title --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" | head -n 1 || true)
+
+          if [ "$RC" = "0" ]; then
+            {
+              echo "### Upstream Sync Check"
+              echo "- Upstream OpenAPI version: \`v${OPENAPI_VER}\`"
+              echo "- Upstream site adapters (\`compiled.json\`): \`${ADAPTER_COUNT}\`"
+              echo "- Pinned \`edgefetch\` requirement: \`edgefetch==${PINNED_VER}\`"
+              echo "- Latest PyPI \`edgefetch\`: \`${PYPI_VER:-unpublished}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$existing_issue" ]; then
+              gh issue close "$existing_issue" --repo "$REPO" --comment "Resolved: \`services.yaml\` and \`const.py\` match upstream EdgeFetch OpenAPI \`v${OPENAPI_VER}\`."
+            fi
+            exit 0
+          fi
+
+          body_file=$(mktemp)
+          trap 'rm -f "$body_file"' EXIT
+          cat > "$body_file" <<EOF
+          Automated upstream sync detected contract drift against EdgeFetch OpenAPI \`v${OPENAPI_VER}\`:
+
+          \`\`\`text
+          ${REPORT}
+          \`\`\`
+
+          Run locally to inspect:
+          \`\`\`bash
+          python3 scripts/sync_upstream.py
+          \`\`\`
+          EOF
+
+          if [ -n "$existing_issue" ]; then
+            gh issue edit "$existing_issue" --repo "$REPO" --body-file "$body_file"
+          else
+            gh issue create --repo "$REPO" --title "$ISSUE_TITLE" --body-file "$body_file"
+          fi
+          exit 1
