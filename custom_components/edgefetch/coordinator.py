@@ -14,6 +14,7 @@ from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -73,18 +74,34 @@ def daily_cap_issue_id(entry_id: str) -> str:
 
 
 class DailyCallBudgetTracker:
-    """Per-entry UTC-day call counter enforcing `daily_call_cap` and Repairs."""
+    """Per-entry UTC-day call counter enforcing `daily_call_cap`, storage, and Repairs."""
 
     def __init__(self, hass: HomeAssistant, entry: EdgeFetchConfigEntry) -> None:
-        """Initialize tracker backed by `hass.data` so reloads preserve today's count."""
+        """Initialize tracker backed by `hass.data` + persistent Home Assistant Store."""
         self._hass = hass
         self._entry = entry
+        self._disk_store: Store[dict[str, Any]] = Store(
+            hass,
+            version=1,
+            key=f"{DOMAIN}.daily_usage.{entry.entry_id}",
+        )
         store: dict[str, dict[str, Any]] = hass.data.setdefault(_USAGE_STORE_KEY, {})
         today = dt_util.utcnow().date().isoformat()
         state = store.get(entry.entry_id)
         if state is None or state.get("utc_date") != today:
             store[entry.entry_id] = {"utc_date": today, "count": 0}
         self._store = store
+
+    async def async_load(self) -> None:
+        """Load persisted UTC daily count from `.storage` if in-memory count is empty."""
+        today = dt_util.utcnow().date().isoformat()
+        persisted = await self._disk_store.async_load()
+        if isinstance(persisted, dict) and persisted.get("utc_date") == today:
+            saved_count = int(persisted.get("count", 0))
+            state = self._sync_day()
+            if saved_count > int(state["count"]):
+                state["count"] = saved_count
+        self.sync_repair_issue()
 
     @property
     def daily_cap(self) -> int:
@@ -111,37 +128,53 @@ class DailyCallBudgetTracker:
                 DOMAIN,
                 daily_cap_issue_id(self._entry.entry_id),
             )
+            self._schedule_persist(state)
         return state
 
-    def clear_issue_if_under_cap(self) -> None:
-        """Clear any active daily-cap Repair issue if current count is below `daily_cap`."""
+    def _schedule_persist(self, state: dict[str, Any]) -> None:
+        snapshot = {"utc_date": str(state["utc_date"]), "count": int(state["count"])}
+        self._hass.async_create_task(self._disk_store.async_save(snapshot))
+
+    def _create_cap_issue(self, cap: int) -> None:
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            daily_cap_issue_id(self._entry.entry_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="daily_call_cap_reached",
+            translation_placeholders={
+                "cap": str(cap),
+                "title": self._entry.title,
+            },
+        )
+
+    def sync_repair_issue(self) -> None:
+        """Create or clear the daily-cap Repair issue based on current count vs `daily_cap`."""
         state = self._sync_day()
-        if int(state["count"]) < self.daily_cap:
+        cap = self.daily_cap
+        if int(state["count"]) >= cap:
+            self._create_cap_issue(cap)
+        else:
             ir.async_delete_issue(
                 self._hass,
                 DOMAIN,
                 daily_cap_issue_id(self._entry.entry_id),
             )
 
-    def consume_or_raise(self) -> None:
-        """Record one billable call, or create a Repair issue and raise if at cap."""
+    def clear_issue_if_under_cap(self) -> None:
+        """Synchronize the daily-cap Repair issue against `daily_cap`."""
+        self.sync_repair_issue()
+
+    def consume_or_raise(self, units: int = 1) -> None:
+        """Record `units` billable calls and raise Repair issue once `daily_cap` is hit."""
+        charge = max(1, int(units))
         state = self._sync_day()
         cap = self.daily_cap
-        issue_id = daily_cap_issue_id(self._entry.entry_id)
+        cur = int(state["count"])
 
-        if int(state["count"]) >= cap:
-            ir.async_create_issue(
-                self._hass,
-                DOMAIN,
-                issue_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key="daily_call_cap_reached",
-                translation_placeholders={
-                    "cap": str(cap),
-                    "title": self._entry.title,
-                },
-            )
+        if cur >= cap or cur + charge > cap:
+            self._create_cap_issue(cap)
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="daily_call_cap_reached",
@@ -151,8 +184,17 @@ class DailyCallBudgetTracker:
                 },
             )
 
-        state["count"] = int(state["count"]) + 1
-        ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+        new_count = cur + charge
+        state["count"] = new_count
+        self._schedule_persist(state)
+        if new_count >= cap:
+            self._create_cap_issue(cap)
+        else:
+            ir.async_delete_issue(
+                self._hass,
+                DOMAIN,
+                daily_cap_issue_id(self._entry.entry_id),
+            )
 
 
 @dataclass(slots=True, frozen=True)

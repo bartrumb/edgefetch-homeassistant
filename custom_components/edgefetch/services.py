@@ -281,11 +281,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
             DOMAIN,
             call.data[ATTR_CONFIG_ENTRY_ID],
         )
-        entry.runtime_data.call_tracker.consume_or_raise()
+        urls = list(call.data["urls"])
+        entry.runtime_data.call_tracker.consume_or_raise(units=max(1, len(urls)))
 
         try:
             result = await entry.runtime_data.client.extract(
-                urls=call.data["urls"],
+                urls=urls,
                 query=call.data.get("query"),
                 chunks_per_source=call.data.get("chunks_per_source"),
             )

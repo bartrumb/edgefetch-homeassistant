@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -169,15 +170,75 @@ WATCHED_PAGE_DATA_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_http_url(raw_url: str) -> str | None:
-    """Validate an http:// or https:// URL without embedded credentials."""
+_SUPERVISOR_SUBNET = ipaddress.ip_network("172.30.32.0/23")
+_GENERIC_OPENAPI_FALLBACK = "https://edgefetch.dev"
+
+
+def _validate_watched_page_url(raw_url: str) -> str | None:
+    """Validate a public https:// target URL for watched-page polling."""
     cleaned = raw_url.strip()
     parsed = urlsplit(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
         return None
     if parsed.username or parsed.password:
         return None
+    host = parsed.hostname.rstrip(".").lower()
+    if (
+        not host
+        or "." not in host
+        or host == "localhost"
+        or host.endswith((".local", ".localhost", ".home.arpa", ".internal"))
+    ):
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return cleaned
+    return None
+
+
+def _validate_manual_hub_url(raw_url: str) -> str | None:
+    """Validate a manual Hub URL, blocking Supervisor SSRF and remote HTTP."""
+    cleaned = raw_url.strip()
+    parsed = urlsplit(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    host = parsed.hostname.rstrip(".").lower()
+    if host in {"supervisor", "hassio", "homeassistant"} or host.endswith(".hass.io"):
+        return None
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        # Hostname: allow https anywhere; allow http only on local LAN names
+        is_local_host = host == "localhost" or host.endswith((".local", ".home.arpa"))
+        if parsed.scheme == "http" and not is_local_host:
+            return None
+        if host == "localhost" and (parsed.port or 80) == 8123:
+            return None
+        return cleaned
+
+    if ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+        return None
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _SUPERVISOR_SUBNET:
+        return None
+    if ip.is_loopback and (parsed.port or (443 if parsed.scheme == "https" else 80)) == 8123:
+        return None
+    if parsed.scheme == "http" and not (ip.is_private or ip.is_loopback):
+        return None
     return cleaned
+
+
+def _usable_openapi_origin(openapi_orig: str | None, client_hub_url: str) -> str | None:
+    """Ignore Go Hub's generic `https://edgefetch.dev` OpenAPI fallback on non-cloud Hubs."""
+    if not openapi_orig:
+        return None
+    norm_oa = openapi_orig.strip().rstrip("/").lower()
+    norm_hub = client_hub_url.strip().rstrip("/").lower()
+    if norm_oa == _GENERIC_OPENAPI_FALLBACK and norm_hub != _GENERIC_OPENAPI_FALLBACK:
+        return None
+    return openapi_orig
 
 
 async def _async_validate_hub_connection(
@@ -201,7 +262,7 @@ async def _async_validate_hub_connection(
     openapi_orig: str | None = None
     if not health.hub_id and not caps.public_origin:
         try:
-            openapi_orig = await client.openapi_origin()
+            openapi_orig = _usable_openapi_origin(await client.openapi_origin(), client.hub_url)
         except (EdgeFetchConnectionError, EdgeFetchError):
             openapi_orig = None
 
@@ -228,7 +289,7 @@ async def _async_probe_unauthenticated_unique_id(
         return client.hub_url.lower()
 
     try:
-        openapi_orig = await client.openapi_origin()
+        openapi_orig = _usable_openapi_origin(await client.openapi_origin(), client.hub_url)
         if openapi_orig:
             return openapi_orig
     except (EdgeFetchConnectionError, EdgeFetchError):
@@ -280,7 +341,9 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             raw_url = str(user_input[CONF_HUB_URL]).strip()
             raw_key = str(user_input[CONF_API_KEY]).strip()
-            if not raw_key:
+            if _validate_manual_hub_url(raw_url) is None:
+                errors[CONF_HUB_URL] = "invalid_url"
+            elif not raw_key:
                 errors[CONF_API_KEY] = "invalid_auth"
             else:
                 try:
@@ -391,12 +454,18 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
 
         unique_id = await _async_probe_unauthenticated_unique_id(self.hass, hub_url)
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured(
-            updates={
-                CONF_HUB_URL: hub_url,
-                CONF_IS_ADDON: True,
-            }
+        existing_entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, unique_id
         )
+        if existing_entry is not None and existing_entry.data.get(CONF_IS_ADDON) is True:
+            self._abort_if_unique_id_configured(
+                updates={
+                    CONF_HUB_URL: hub_url,
+                    CONF_IS_ADDON: True,
+                }
+            )
+        else:
+            self._abort_if_unique_id_configured()
 
         self._hassio_hub_url = hub_url
         self._hassio_addon_name = discovery_info.name or "EdgeFetch"
@@ -432,12 +501,21 @@ class EdgeFetchConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "unknown"
                 else:
                     await self.async_set_unique_id(unique_id)
-                    self._abort_if_unique_id_configured(
-                        updates={
-                            CONF_HUB_URL: normalized_url,
-                            CONF_IS_ADDON: True,
-                        }
+                    existing_entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, unique_id
                     )
+                    if (
+                        existing_entry is not None
+                        and existing_entry.data.get(CONF_IS_ADDON) is True
+                    ):
+                        self._abort_if_unique_id_configured(
+                            updates={
+                                CONF_HUB_URL: normalized_url,
+                                CONF_IS_ADDON: True,
+                            }
+                        )
+                    else:
+                        self._abort_if_unique_id_configured()
                     return self.async_create_entry(
                         title=_hub_title(normalized_url, addon_name=addon_name),
                         data={
@@ -527,7 +605,7 @@ class WatchedPageSubentryFlow(ConfigSubentryFlow):
         if not name:
             errors[CONF_NAME] = "empty_name"
 
-        valid_url = _validate_http_url(raw_url)
+        valid_url = _validate_watched_page_url(raw_url)
         if valid_url is None:
             errors[CONF_URL] = "invalid_url"
 
