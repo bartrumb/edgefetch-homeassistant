@@ -1,0 +1,172 @@
+search:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: edgefetch
+    query:
+      required: true
+      example: "Home Assistant Matter bridge release notes"
+      selector:
+        text:
+    max_results:
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: slider
+    time_range:
+      required: false
+      selector:
+        select:
+          translation_key: "time_range"
+          options:
+            - "day"
+            - "week"
+            - "month"
+            - "year"
+    detail:
+      required: false
+      default: "standard"
+      selector:
+        select:
+          translation_key: "search_detail"
+          options:
+            - "compact"
+            - "standard"
+            - "full"
+
+scrape:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: edgefetch
+    url:
+      required: true
+      example: "https://www.example.com/releases"
+      selector:
+        text:
+          type: url
+    formats:
+      required: false
+      default:
+        - "markdown"
+      selector:
+        select:
+          multiple: true
+          translation_key: "scrape_formats"
+          options:
+            - "markdown"
+            - "records"
+            - "links"
+            - "json"
+    json_filter:
+      required: false
+      example: ".items[0].price"
+      selector:
+        text:
+    query:
+      required: false
+      example: "breaking changes"
+      selector:
+        text:
+
+extract:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: edgefetch
+    urls:
+      required: true
+      example:
+        - "https://www.example.com/docs"
+      selector:
+        object:
+    query:
+      required: false
+      example: "power consumption watts"
+      selector:
+        text:
+    chunks_per_source:
+      required: false
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 10
+          mode: box
+
+catalog:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: edgefetch
+    url:
+      required: false
+      example: "https://shop.example.com"
+      selector:
+        text:
+          type: url
+    catalog_id:
+      required: false
+      example: "cat_01JXYZ"
+      selector:
+        text:
+    platform:
+      required: false
+      default: "auto"
+      selector:
+        select:
+          translation_key: "catalog_platform"
+          options:
+            - "auto"
+            - "shopify"
+            - "woocommerce"
+    collection:
+      required: false
+      example: "sensors"
+      selector:
+        text:
+    fields:
+      required: false
+      default: "lean"
+      selector:
+        select:
+          translation_key: "catalog_fields"
+          options:
+            - "lean"
+            - "full"
+    limit:
+      required: false
+      default: 25
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    offset:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 100000
+          mode: box
+    available_only:
+      required: false
+      selector:
+        boolean:
+    query:
+      required: false
+      example: "zigbee"
+      selector:
+        text:

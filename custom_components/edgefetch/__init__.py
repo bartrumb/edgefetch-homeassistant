@@ -1,0 +1,140 @@
+"""The EdgeFetch integration for Home Assistant."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_API_KEY
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv, llm as ha_llm
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
+
+from edgefetch import (
+    EdgeFetchAuthError,
+    EdgeFetchClient,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+)
+
+from .const import (
+    CONF_HUB_URL,
+    DOMAIN,
+    PLATFORMS,
+    SUBENTRY_TYPE_WATCHED_PAGE,
+)
+from .coordinator import EdgeFetchHubCoordinator, EdgeFetchWatchedPageCoordinator
+from .llm import EdgeFetchLLMAPI
+from .services import async_setup_services
+
+_LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+@dataclass(slots=True)
+class EdgeFetchRuntimeData:
+    """Runtime data stored on an EdgeFetchConfigEntry."""
+
+    client: EdgeFetchClient
+    hub_coordinator: EdgeFetchHubCoordinator
+    watched_coordinators: dict[str, EdgeFetchWatchedPageCoordinator] = field(default_factory=dict)
+    has_admin_read: bool = False
+    hub_version: str | None = None
+    adapter_count: int | None = None
+
+
+type EdgeFetchConfigEntry = ConfigEntry[EdgeFetchRuntimeData]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the EdgeFetch domain and register actions."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) -> bool:
+    """Set up EdgeFetch from a config entry."""
+    session = async_get_clientsession(hass)
+    client = EdgeFetchClient(
+        hub_url=entry.data[CONF_HUB_URL],
+        api_key=entry.data[CONF_API_KEY],
+        session=session,
+    )
+
+    try:
+        health = await client.health()
+        caps = await client.capabilities()
+    except EdgeFetchAuthError as err:
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="invalid_auth",
+        ) from err
+    except (EdgeFetchConnectionError, EdgeFetchError) as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"hub_url": client.hub_url},
+        ) from err
+
+    if not health.ok:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="cannot_connect",
+            translation_placeholders={"hub_url": client.hub_url},
+        )
+
+    has_admin_read = False
+    try:
+        await client.agents()
+        has_admin_read = True
+    except EdgeFetchAuthError:
+        has_admin_read = False
+    except (EdgeFetchConnectionError, EdgeFetchError) as err:
+        _LOGGER.debug("Skipping admin-read node sensor probe due to error: %s", err)
+
+    hub_coordinator = EdgeFetchHubCoordinator(
+        hass,
+        entry,
+        client,
+        has_admin_read=has_admin_read,
+    )
+    await hub_coordinator.async_config_entry_first_refresh()
+
+    watched_coordinators: dict[str, EdgeFetchWatchedPageCoordinator] = {}
+    for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_WATCHED_PAGE):
+        watched_coord = EdgeFetchWatchedPageCoordinator(hass, entry, subentry, client)
+        await watched_coord.async_refresh()
+        watched_coordinators[subentry.subentry_id] = watched_coord
+
+    entry.runtime_data = EdgeFetchRuntimeData(
+        client=client,
+        hub_coordinator=hub_coordinator,
+        watched_coordinators=watched_coordinators,
+        has_admin_read=has_admin_read,
+        hub_version=caps.version or health.version,
+        adapter_count=caps.adapter_count,
+    )
+
+    entry.async_on_unload(
+        ha_llm.async_register_api(
+            hass,
+            EdgeFetchLLMAPI(
+                hass=hass,
+                id=f"{DOMAIN}-{entry.entry_id}",
+                name=entry.title,
+                entry=entry,
+            ),
+        )
+    )
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: EdgeFetchConfigEntry) -> bool:
+    """Unload an EdgeFetch config entry."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

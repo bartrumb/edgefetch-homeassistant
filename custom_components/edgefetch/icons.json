@@ -1,0 +1,31 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "hub_connectivity": {
+        "default": "mdi:cloud-check-outline"
+      }
+    },
+    "sensor": {
+      "connected_nodes": {
+        "default": "mdi:server-network"
+      },
+      "watched_page": {
+        "default": "mdi:web-sync"
+      }
+    }
+  },
+  "services": {
+    "catalog": {
+      "service": "mdi:store-search-outline"
+    },
+    "extract": {
+      "service": "mdi:text-search"
+    },
+    "scrape": {
+      "service": "mdi:file-document-arrow-right-outline"
+    },
+    "search": {
+      "service": "mdi:magnify"
+    }
+  }
+}
