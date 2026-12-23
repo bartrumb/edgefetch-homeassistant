@@ -16,12 +16,6 @@ from homeassistant.core import (
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, service
 
-from edgefetch import (
-    EdgeFetchAuthError,
-    EdgeFetchError,
-    EdgeFetchRateLimitError,
-)
-
 from .const import (
     ACTION_MARKDOWN_MAX_CHARS,
     CONF_DEFAULT_FORMATS,
@@ -38,6 +32,11 @@ from .const import (
     SERVICE_SCRAPE,
     SERVICE_SEARCH,
     SUPPORTED_SCRAPE_FORMATS,
+)
+from .exceptions import (
+    EdgeFetchAuthError,
+    EdgeFetchError,
+    EdgeFetchRateLimitError,
 )
 
 if TYPE_CHECKING:

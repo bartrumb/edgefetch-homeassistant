@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync and verify EdgeFetch Home Assistant integration against upstream repos and PyPI."""
+"""Verify EdgeFetch Home Assistant integration contracts against upstream EdgeFetch."""
 
 from __future__ import annotations
 
@@ -18,20 +18,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "custom_components" / "edgefetch" / "manifest.json"
 CONST_PATH = REPO_ROOT / "custom_components" / "edgefetch" / "const.py"
 SERVICES_YAML_PATH = REPO_ROOT / "custom_components" / "edgefetch" / "services.yaml"
-PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
 DEFAULT_COMPILED_URL = "https://raw.githubusercontent.com/bartrumb/edgefetch/main/internal/extract/manifests/compiled.json"
 DEFAULT_OPENAPI_URL = "https://raw.githubusercontent.com/bartrumb/edgefetch/main/docs/openapi.json"
-DEFAULT_CLIENT_RELEASE_URL = (
-    "https://api.github.com/repos/bartrumb/edgefetch-python/releases/latest"
-)
-DEFAULT_CLIENT_PYPROJECT_URL = (
-    "https://raw.githubusercontent.com/bartrumb/edgefetch-python/main/pyproject.toml"
-)
-DEFAULT_PYPI_URL = "https://pypi.org/pypi/edgefetch/json"
-
-SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-PINNED_EDGEFETCH_RE = re.compile(r"^edgefetch==(\d+\.\d+\.\d+)$")
 
 
 def _http_get_text(url: str, *, github_api: bool = False) -> str | None:
@@ -50,13 +39,6 @@ def _http_get_text(url: str, *, github_api: bool = False) -> str | None:
         if exc.code == 404:
             return None
         raise
-
-
-def _parse_semver(ver: str) -> tuple[int, int, int] | None:
-    match = SEMVER_RE.match(ver.strip())
-    if not match:
-        return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
 def load_adapter_count(compiled_file: Path | None, compiled_url: str) -> int:
@@ -91,99 +73,13 @@ def load_openapi(openapi_file: Path | None, openapi_url: str) -> dict[str, Any]:
     return parsed
 
 
-def fetch_upstream_client_versions(
-    *, check_pypi: bool, pypi_override: str | None
-) -> dict[str, str | None]:
-    """Check GitHub latest release, main pyproject.toml, and PyPI version for edgefetch-python."""
-    latest_release: str | None = None
-    rel_raw = _http_get_text(DEFAULT_CLIENT_RELEASE_URL, github_api=True)
-    if rel_raw is not None:
-        rel_obj = json.loads(rel_raw)
-        if isinstance(rel_obj, dict) and isinstance(rel_obj.get("tag_name"), str):
-            latest_release = rel_obj["tag_name"].lstrip("v")
-
-    repo_version: str | None = None
-    pyproj_raw = _http_get_text(DEFAULT_CLIENT_PYPROJECT_URL)
-    if pyproj_raw is not None:
-        ver_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproj_raw)
-        if ver_match:
-            repo_version = ver_match.group(1)
-
-    pypi_version: str | None = pypi_override
-    if pypi_version is None and check_pypi:
-        pypi_raw = _http_get_text(DEFAULT_PYPI_URL)
-        if pypi_raw is not None:
-            pypi_obj = json.loads(pypi_raw)
-            info = pypi_obj.get("info") if isinstance(pypi_obj, dict) else None
-            if isinstance(info, dict) and isinstance(info.get("version"), str):
-                candidate = info["version"].strip()
-                if _parse_semver(candidate) is not None:
-                    pypi_version = candidate
-
-    return {
-        "latest_release": latest_release,
-        "repo_version": repo_version,
-        "pypi_version": pypi_version,
-    }
-
-
-def read_pinned_version(manifest_path: Path, pyproject_path: Path) -> tuple[str, list[str]]:
-    """Extract pinned edgefetch==X.Y.Z from manifest.json and verify pyproject.toml matches."""
-    errors: list[str] = []
+def verify_vendored_manifest(manifest_path: Path) -> list[str]:
+    """Verify manifest.json has no external requirements (client is vendored)."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     reqs = manifest.get("requirements", [])
-    manifest_ver: str | None = None
-    for req in reqs:
-        if isinstance(req, str):
-            match = PINNED_EDGEFETCH_RE.match(req.strip())
-            if match:
-                manifest_ver = match.group(1)
-                break
-    if manifest_ver is None:
-        raise ValueError("manifest.json is missing pinned 'edgefetch==X.Y.Z' requirement")
-
-    pyproj_text = pyproject_path.read_text(encoding="utf-8")
-    pyproj_match = re.search(r'"edgefetch==(\d+\.\d+\.\d+)"', pyproj_text)
-    if pyproj_match is None:
-        errors.append("pyproject.toml is missing pinned '\"edgefetch==X.Y.Z\"' dependency")
-    elif pyproj_match.group(1) != manifest_ver:
-        errors.append(
-            f"Version pin mismatch: manifest.json has edgefetch=={manifest_ver} "
-            f"but pyproject.toml has edgefetch=={pyproj_match.group(1)}"
-        )
-    return manifest_ver, errors
-
-
-def apply_client_version_bump(
-    target_version: str,
-    manifest_path: Path,
-    pyproject_path: Path,
-) -> list[str]:
-    """Update manifest.json and pyproject.toml to edgefetch==<target_version>."""
-    changed: list[str] = []
-    manifest_raw = manifest_path.read_text(encoding="utf-8")
-    manifest_obj = json.loads(manifest_raw)
-    new_reqs = [
-        f"edgefetch=={target_version}" if isinstance(r, str) and r.startswith("edgefetch==") else r
-        for r in manifest_obj.get("requirements", [])
-    ]
-    manifest_obj["requirements"] = new_reqs
-    updated_manifest = json.dumps(manifest_obj, indent=2) + "\n"
-    if updated_manifest != manifest_raw:
-        manifest_path.write_text(updated_manifest, encoding="utf-8")
-        changed.append(str(manifest_path.relative_to(REPO_ROOT).as_posix()))
-
-    pyproj_raw = pyproject_path.read_text(encoding="utf-8")
-    updated_pyproj = re.sub(
-        r'"edgefetch==\d+\.\d+\.\d+"',
-        f'"edgefetch=={target_version}"',
-        pyproj_raw,
-    )
-    if updated_pyproj != pyproj_raw:
-        pyproject_path.write_text(updated_pyproj, encoding="utf-8")
-        changed.append(str(pyproject_path.relative_to(REPO_ROOT).as_posix()))
-
-    return changed
+    if reqs != []:
+        return [f"manifest.json requirements must be [] (vendored client), got {reqs!r}"]
+    return []
 
 
 def _parse_const_scrape_formats(const_path: Path) -> set[str]:
@@ -320,27 +216,6 @@ def verify_openapi_enums(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--apply",
-        action="store_true",
-        help="Update manifest.json and pyproject.toml when a newer edgefetch version is on PyPI.",
-    )
-    parser.add_argument(
-        "--check-pypi",
-        action="store_true",
-        default=True,
-        help="Check PyPI for the latest published edgefetch version (default: enabled).",
-    )
-    parser.add_argument(
-        "--skip-pypi",
-        action="store_true",
-        help="Skip live network checks to PyPI and GitHub releases (for offline testing).",
-    )
-    parser.add_argument(
-        "--pypi-version",
-        default=None,
-        help="Override detected PyPI version (for testing --apply).",
-    )
     parser.add_argument("--openapi-file", type=Path, default=None)
     parser.add_argument("--openapi-url", default=DEFAULT_OPENAPI_URL)
     parser.add_argument("--compiled-file", type=Path, default=None)
@@ -350,49 +225,13 @@ def main(argv: list[str] | None = None) -> int:
 
     adapter_count = load_adapter_count(args.compiled_file, args.compiled_url)
     spec = load_openapi(args.openapi_file, args.openapi_url)
-    pinned_version, pin_errors = read_pinned_version(MANIFEST_PATH, PYPROJECT_PATH)
-
-    if args.skip_pypi:
-        versions: dict[str, str | None] = {
-            "latest_release": None,
-            "repo_version": None,
-            "pypi_version": args.pypi_version,
-        }
-    else:
-        versions = fetch_upstream_client_versions(
-            check_pypi=args.check_pypi,
-            pypi_override=args.pypi_version,
-        )
-
-    pypi_ver = versions["pypi_version"]
-    pinned_tuple = _parse_semver(pinned_version)
-    pypi_tuple = _parse_semver(pypi_ver) if pypi_ver else None
-
-    updated_files: list[str] = []
-    target_bump: str | None = None
-    if (
-        pypi_ver is not None
-        and pinned_tuple is not None
-        and pypi_tuple is not None
-        and pypi_tuple > pinned_tuple
-    ):
-        target_bump = pypi_ver
-        if args.apply:
-            updated_files = apply_client_version_bump(pypi_ver, MANIFEST_PATH, PYPROJECT_PATH)
-            pinned_version = pypi_ver
-            pin_errors = []
-
-    drift_errors = pin_errors + verify_openapi_enums(spec, CONST_PATH, SERVICES_YAML_PATH)
+    manifest_errors = verify_vendored_manifest(MANIFEST_PATH)
+    drift_errors = manifest_errors + verify_openapi_enums(spec, CONST_PATH, SERVICES_YAML_PATH)
 
     summary = {
         "openapi_version": spec.get("info", {}).get("version", "unknown"),
         "adapter_count": adapter_count,
-        "pinned_edgefetch_version": pinned_version,
-        "pypi_version": pypi_ver,
-        "edgefetch_python_release": versions["latest_release"],
-        "edgefetch_python_repo_version": versions["repo_version"],
-        "available_bump": target_bump,
-        "updated_files": updated_files,
+        "vendored_client": True,
         "drift_errors": drift_errors,
     }
 
@@ -407,11 +246,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"OK: Upstream OpenAPI v{summary['openapi_version']} enums match; "
-        f"adapters={adapter_count}; pinned edgefetch=={pinned_version} "
-        f"(pypi={pypi_ver or 'unpublished'}, repo={versions['repo_version'] or 'n/a'})."
+        f"adapters={adapter_count}; vendored client (requirements=[])."
     )
-    if updated_files:
-        print(f"Updated files: {', '.join(updated_files)}")
     return 0
 
 

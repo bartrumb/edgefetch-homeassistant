@@ -34,15 +34,7 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
-from edgefetch import (
-    CapabilitiesStatus,
-    EdgeFetchAuthError,
-    EdgeFetchClient,
-    EdgeFetchConnectionError,
-    EdgeFetchError,
-    HealthStatus,
-)
-
+from .client import EdgeFetchClient
 from .const import (
     CONF_DAILY_CALL_CAP,
     CONF_DEFAULT_FORMATS,
@@ -70,6 +62,12 @@ from .const import (
     SUPPORTED_SCRAPE_FORMATS,
     SUPPORTED_SOURCE_TYPES,
 )
+from .exceptions import (
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+)
+from .models import CapabilitiesStatus, HealthStatus
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -19,13 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.typing import ConfigType
 
-from edgefetch import (
-    EdgeFetchAuthError,
-    EdgeFetchClient,
-    EdgeFetchConnectionError,
-    EdgeFetchError,
-)
-
+from .client import EdgeFetchClient
 from .const import (
     CONF_HUB_URL,
     DOMAIN,
@@ -38,8 +32,77 @@ from .coordinator import (
     EdgeFetchWatchedPageCoordinator,
     daily_cap_issue_id,
 )
+from .exceptions import (
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+    EdgeFetchRateLimitError,
+)
 from .llm import EdgeFetchLLMAPI
+from .models import (
+    AgentNodeInfo,
+    AgentsStatus,
+    CapabilitiesStatus,
+    CatalogFields,
+    CatalogPlatform,
+    CatalogResult,
+    ExtractChunk,
+    ExtractItem,
+    ExtractResult,
+    HealthStatus,
+    InteractAction,
+    InteractActionType,
+    InteractResult,
+    JsonFormatSpec,
+    RenderMode,
+    ScrapeFormat,
+    ScrapeResult,
+    SearchDetail,
+    SearchHit,
+    SearchMode,
+    SearchResult,
+    SearchTimeRange,
+    VisibilityMode,
+)
 from .services import async_setup_services
+
+__all__ = [
+    "CONFIG_SCHEMA",
+    "AgentNodeInfo",
+    "AgentsStatus",
+    "CapabilitiesStatus",
+    "CatalogFields",
+    "CatalogPlatform",
+    "CatalogResult",
+    "EdgeFetchAuthError",
+    "EdgeFetchClient",
+    "EdgeFetchConfigEntry",
+    "EdgeFetchConnectionError",
+    "EdgeFetchError",
+    "EdgeFetchRateLimitError",
+    "EdgeFetchRuntimeData",
+    "ExtractChunk",
+    "ExtractItem",
+    "ExtractResult",
+    "HealthStatus",
+    "InteractAction",
+    "InteractActionType",
+    "InteractResult",
+    "JsonFormatSpec",
+    "RenderMode",
+    "ScrapeFormat",
+    "ScrapeResult",
+    "SearchDetail",
+    "SearchHit",
+    "SearchMode",
+    "SearchResult",
+    "SearchTimeRange",
+    "VisibilityMode",
+    "async_remove_entry",
+    "async_setup",
+    "async_setup_entry",
+    "async_unload_entry",
+]
 
 _LOGGER = logging.getLogger(__name__)
 

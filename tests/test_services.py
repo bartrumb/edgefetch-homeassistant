@@ -5,13 +5,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from edgefetch import (
-    EdgeFetchAuthError,
-    EdgeFetchConnectionError,
-    EdgeFetchError,
-    EdgeFetchRateLimitError,
-    ScrapeResult,
-)
 from homeassistant.const import ATTR_CONFIG_ENTRY_ID, CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -19,6 +12,13 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edgefetch import (
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+    EdgeFetchRateLimitError,
+    ScrapeResult,
+)
 from custom_components.edgefetch.const import (
     ACTION_MARKDOWN_MAX_CHARS,
     CONF_DAILY_CALL_CAP,
