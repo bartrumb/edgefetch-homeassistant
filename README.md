@@ -49,7 +49,7 @@ Numeric values automatically expose units and ISO currencies (`SensorDeviceClass
 
 - Home Assistant **2026.11.0** or newer.
 - A running **EdgeFetch Hub** (either self-hosted at e.g. `https://hub.example.com` or running locally via the EdgeFetch Home Assistant app in `hub` mode).
-- A named EdgeFetch caller key (`ef_<prefix>_<secret>`) with the `fetch` scope (add `admin-read` if you also want the connected worker nodes sensor).
+- A caller token or API key: on the **Cloudflare Hub**, create a named caller key (`ef_<prefix>_<secret>`) with the `fetch` scope (add `admin-read` if you also want the connected worker nodes sensor); on the **local Home Assistant add-on (`mode: hub`)** or **self-hosted Go Hub**, use your `caller_key` / `CALLER_TOKEN`.
 
 ## Setup
 
@@ -58,7 +58,7 @@ Numeric values automatically expose units and ISO currencies (`SensorDeviceClass
 1. Go to **Settings** > **Devices & services** > **Add integration** and select **EdgeFetch** (or click the button above). If you run the local EdgeFetch app in `hub` mode, Home Assistant discovers it automatically via Supervisor discovery—just click **Configure** on the discovered card.
 2. Enter your setup parameters:
    - **Hub URL** (`hub_url`): Base URL of your EdgeFetch Hub, for example `https://hub.example.com`.
-   - **Caller API key** (`api_key`): Bearer caller key (`ef_...`) with `fetch` scope.
+   - **Caller API key** (`api_key`): Bearer caller key (`ef_...` with `fetch` scope on the Cloudflare Hub, or `caller_key` / `CALLER_TOKEN` on the local add-on or self-hosted Go Hub).
 3. Optional: click **Configure** on the integration entry to adjust behavior and spend-protection options:
    - **Default max search results** (`max_results`): `1`–`20` (default `5`).
    - **Default scrape formats** (`default_formats`): one or more of `markdown`, `records`, `links`, `json` (default `["markdown"]`).
@@ -119,7 +119,7 @@ automation:
 ## Troubleshooting
 
 - **"Failed to connect to the EdgeFetch Hub":** Verify that Home Assistant can reach `hub_url` (`GET /health` must return `{"ok": true}`) and check TLS certificates or firewall rules.
-- **"Invalid or unauthorized caller API key":** Ensure your key starts with `ef_` and includes the `fetch` scope. If a key is rotated, Home Assistant automatically starts a **Reauthenticate** repair flow so you can paste the new key without recreating sensors or automations.
+- **"Invalid or unauthorized caller API key":** On the Cloudflare Hub, ensure your key starts with `ef_` and includes the `fetch` scope; on the local add-on (`mode: hub`) or self-hosted Go Hub, verify it matches `caller_key` / `CALLER_TOKEN`. If a key is rotated, Home Assistant automatically starts a **Reauthenticate** repair flow so you can paste the new key without recreating sensors or automations.
 - **Connected worker nodes sensor is missing:** That diagnostic sensor is only created when the caller key also grants the `admin-read` scope (`GET /agents`).
 
 ## Removing the Integration

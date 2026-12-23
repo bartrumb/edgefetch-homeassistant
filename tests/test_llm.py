@@ -5,13 +5,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from edgefetch import EdgeFetchError, ScrapeResult
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edgefetch import EdgeFetchError, ScrapeResult
 from custom_components.edgefetch.const import (
     CONF_HUB_URL,
     CONF_IS_ADDON,

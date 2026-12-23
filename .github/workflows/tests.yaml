@@ -23,12 +23,7 @@ jobs:
       - name: Install dependencies
         run: |
           uv venv --python 3.14
-          uv pip install pytest pytest-cov pytest-homeassistant-custom-component ruff
-          EDGEFETCH_REQ="$(python3 -c 'import json; print(json.load(open("custom_components/edgefetch/manifest.json"))["requirements"][0])')"
-          if ! uv pip install "$EDGEFETCH_REQ"; then
-            echo "${EDGEFETCH_REQ} not yet available on PyPI; falling back to bartrumb/edgefetch-python@main"
-            uv pip install "edgefetch @ git+https://github.com/bartrumb/edgefetch-python.git@main"
-          fi
+          uv pip install aresponses "habluetooth<10" pytest pytest-cov pytest-homeassistant-custom-component ruff
 
       - name: Run Ruff lint & format check
         run: |

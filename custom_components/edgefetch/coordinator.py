@@ -18,15 +18,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from edgefetch import (
-    AgentsStatus,
-    EdgeFetchAuthError,
-    EdgeFetchClient,
-    EdgeFetchConnectionError,
-    EdgeFetchError,
-    ScrapeResult,
-)
-
+from .client import EdgeFetchClient
 from .const import (
     CONF_DAILY_CALL_CAP,
     CONF_FIELD_PATH,
@@ -41,6 +33,12 @@ from .const import (
     SOURCE_JSON_FILTER,
     SOURCE_RECORD_FIELD,
 )
+from .exceptions import (
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+)
+from .models import AgentsStatus, ScrapeResult
 
 if TYPE_CHECKING:
     from . import EdgeFetchConfigEntry

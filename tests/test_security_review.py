@@ -5,13 +5,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from edgefetch import (
-    ExtractChunk,
-    ExtractItem,
-    ExtractResult,
-    HealthStatus,
-    ScrapeResult,
-)
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_NAME, CONF_URL
 from homeassistant.core import Context, HomeAssistant
@@ -21,6 +14,13 @@ from homeassistant.helpers import issue_registry as ir, llm
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edgefetch import (
+    ExtractChunk,
+    ExtractItem,
+    ExtractResult,
+    HealthStatus,
+    ScrapeResult,
+)
 from custom_components.edgefetch.const import (
     CONF_DAILY_CALL_CAP,
     CONF_FIELD_PATH,

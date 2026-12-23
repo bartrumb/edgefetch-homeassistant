@@ -6,7 +6,8 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from edgefetch import (
+
+from custom_components.edgefetch import (
     AgentNodeInfo,
     AgentsStatus,
     CapabilitiesStatus,

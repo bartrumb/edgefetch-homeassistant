@@ -6,12 +6,6 @@ from datetime import timedelta
 from types import MappingProxyType
 from unittest.mock import MagicMock
 
-from edgefetch import (
-    EdgeFetchAuthError,
-    EdgeFetchConnectionError,
-    HealthStatus,
-    ScrapeResult,
-)
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry
 from homeassistant.const import (
     CONF_API_KEY,
@@ -28,6 +22,12 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
+from custom_components.edgefetch import (
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    HealthStatus,
+    ScrapeResult,
+)
 from custom_components.edgefetch.const import (
     CONF_FIELD_PATH,
     CONF_HUB_URL,

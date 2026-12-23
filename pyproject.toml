@@ -5,12 +5,12 @@ description = "EdgeFetch custom integration for Home Assistant"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.13"
-dependencies = [
-    "edgefetch==0.1.0",
-]
+dependencies = []
 
 [dependency-groups]
 dev = [
+    "aresponses>=3.0.0",
+    "habluetooth<10",
     "pytest>=9.0.0",
     "pytest-cov>=7.0.0",
     "pytest-homeassistant-custom-component>=0.13.300",

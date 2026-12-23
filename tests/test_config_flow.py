@@ -4,13 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from edgefetch import (
-    CapabilitiesStatus,
-    EdgeFetchAuthError,
-    EdgeFetchConnectionError,
-    EdgeFetchError,
-    HealthStatus,
-)
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_USER
 from homeassistant.const import CONF_API_KEY, CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
@@ -18,6 +11,13 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edgefetch import (
+    CapabilitiesStatus,
+    EdgeFetchAuthError,
+    EdgeFetchConnectionError,
+    EdgeFetchError,
+    HealthStatus,
+)
 from custom_components.edgefetch.const import (
     CONF_DAILY_CALL_CAP,
     CONF_DEFAULT_FORMATS,

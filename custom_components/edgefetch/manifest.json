@@ -13,8 +13,6 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/bartrumb/edgefetch-homeassistant/issues",
-  "requirements": [
-    "edgefetch==0.1.0"
-  ],
+  "requirements": [],
   "version": "0.1.0"
 }

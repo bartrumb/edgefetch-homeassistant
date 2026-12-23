@@ -11,8 +11,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
-from edgefetch import EdgeFetchError
-
 from .const import (
     CONF_MAX_RESULTS,
     CONF_SEARCH_BUDGET_USD,
@@ -22,6 +20,7 @@ from .const import (
     LLM_READ_PAGE_DEFAULT_MAX_CHARS,
     LLM_READ_PAGE_MAX_CHARS_CAP,
 )
+from .exceptions import EdgeFetchError
 
 if TYPE_CHECKING:
     from . import EdgeFetchConfigEntry

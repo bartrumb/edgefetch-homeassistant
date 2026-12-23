@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
-from edgefetch import ScrapeResult
 from homeassistant.const import CONF_API_KEY, CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edgefetch import ScrapeResult
 from custom_components.edgefetch.const import (
     CONF_FIELD_PATH,
     CONF_HUB_URL,
