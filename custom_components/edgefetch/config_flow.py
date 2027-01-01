@@ -203,6 +203,9 @@ def _validate_manual_hub_url(raw_url: str) -> str | None:
         return None
     if parsed.username or parsed.password:
         return None
+    # The client appends request paths to this base, so a query or fragment would swallow them.
+    if "?" in cleaned or "#" in cleaned:
+        return None
     host = parsed.hostname.rstrip(".").lower()
     if host in {"supervisor", "hassio", "homeassistant"} or host.endswith(".hass.io"):
         return None

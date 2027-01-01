@@ -137,6 +137,10 @@ async def test_f02_and_f08_reject_supervisor_loopback_http_remote_and_lan_watche
         "http://169.254.169.254",
         "http://remote.example.com",
         "http://8.8.8.8:8080",
+        "https://hub.example.com/?x=1",
+        "https://hub.example.com/base?next=",
+        "https://hub.example.com#frag",
+        "http://homeassistant.local:8787/?",
     ]:
         res = await hass.config_entries.flow.async_configure(
             flow["flow_id"],
