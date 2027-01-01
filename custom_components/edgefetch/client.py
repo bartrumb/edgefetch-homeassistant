@@ -110,7 +110,7 @@ class EdgeFetchClient:
         session: aiohttp.ClientSession,
         *,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        user_agent: str = "edgefetch-python/0.1.0",
+        user_agent: str = "edgefetch-homeassistant/0.1.0",
     ) -> None:
         self._hub_url = _normalize_hub_url(hub_url)
         self._api_key = api_key.strip()

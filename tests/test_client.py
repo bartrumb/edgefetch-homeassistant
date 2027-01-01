@@ -76,6 +76,7 @@ async def test_health_and_capabilities(aresponses: ResponsesMockServer) -> None:
         assert health.version == "2.8.42"
         assert health.hub_id == "hub-main"
         assert "Authorization" not in seen_headers[0]
+        assert seen_headers[0]["User-Agent"] == "edgefetch-homeassistant/0.1.0"
 
         caps = await client.capabilities()
         assert caps.ok is True
