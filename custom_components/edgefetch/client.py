@@ -55,6 +55,12 @@ def _normalize_hub_url(hub_url: str) -> str:
             "hub_url must not embed credentials; pass api_key instead",
             code="invalid_hub_url",
         )
+    # Request paths are appended to the base, so a query or fragment would swallow them.
+    if "?" in cleaned or "#" in cleaned:
+        raise EdgeFetchError(
+            "hub_url must not carry a query string or fragment",
+            code="invalid_hub_url",
+        )
     return cleaned
 
 

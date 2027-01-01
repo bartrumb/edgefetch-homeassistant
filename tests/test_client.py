@@ -40,6 +40,44 @@ async def test_client_url_validation_and_redacted_repr() -> None:
         assert CALLER_KEY not in repr(client)
 
 
+@pytest.mark.parametrize(
+    "hub_url",
+    [
+        f"{HUB}/?x=1",
+        f"{HUB}?x=1",
+        f"{HUB}/base?next=",
+        f"{HUB}/?",
+        f"{HUB}#frag",
+        f"{HUB}/base/#",
+    ],
+)
+async def test_client_rejects_hub_url_with_query_or_fragment(hub_url: str) -> None:
+    async with aiohttp.ClientSession() as session:
+        with pytest.raises(EdgeFetchError) as exc_info:
+            EdgeFetchClient(hub_url, CALLER_KEY, session)
+        assert exc_info.value.code == "invalid_hub_url"
+
+
+async def test_client_keeps_base_path_when_building_request_urls(
+    aresponses: ResponsesMockServer,
+) -> None:
+    aresponses.add(
+        HOST,
+        "/base/v1/capabilities",
+        "GET",
+        aresponses.Response(
+            status=200,
+            text=json.dumps({"ok": True}),
+            headers={"Content-Type": "application/json"},
+        ),
+    )
+    async with aiohttp.ClientSession() as session:
+        client = EdgeFetchClient(f"{HUB}/base/", CALLER_KEY, session)
+        assert client.hub_url == f"{HUB}/base"
+        await client.capabilities()
+    aresponses.assert_plan_strictly_followed()
+
+
 async def test_health_and_capabilities(aresponses: ResponsesMockServer) -> None:
     seen_headers: list[dict[str, str]] = []
 
